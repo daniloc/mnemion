@@ -8,7 +8,7 @@
 // (No sensitiveColumns: _pages has no secret/redact column. It contributes write
 // policy only.)
 
-import type { KernelPolicy } from "../../Hive/policy";
+import type { KernelPolicy } from "../../../shared/core/policy-primitives";
 
 export const writePolicy: Record<string, KernelPolicy> = {
   _pages: {

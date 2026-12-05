@@ -1,0 +1,38 @@
+// Single source of truth for "what does this entry look like as a string."
+//
+// Pure leaf in shared/core so both the backend (entities/Hive, shared/IO) and
+// any UI surface derive an entry's label identically without cycles.
+//
+// @why One deriveLabel so the backend (/api/index, publications) and the
+// frontend render an entry's label identically. The label is computed
+// everywhere it's needed, never persisted, per data-is-destiny (store truth
+// once, derive its consequences) — one algorithm, one place to evolve it.
+
+export interface LabelFacet {
+  name: string;
+  type: string;
+}
+
+const LABEL_KEYS = ["name", "title", "label", "key", "context"] as const;
+
+/**
+ * Derive a human-readable label for an entry. Returns the unbounded string;
+ * callers truncate to fit their UI.
+ *
+ * Priority:
+ *   1. First non-empty value among LABEL_KEYS (name, title, label, key, context).
+ *   2. First text-type facet's value.
+ *   3. Falls back to "#{id}" if neither is available.
+ */
+export function deriveLabel(entry: Record<string, unknown>, facets: LabelFacet[]): string {
+  for (const key of LABEL_KEYS) {
+    const v = entry[key];
+    if (typeof v === "string" && v.length > 0) return v;
+  }
+  const firstText = facets.find((f) => f.type === "text");
+  if (firstText) {
+    const v = entry[firstText.name];
+    if (v != null && v !== "") return String(v);
+  }
+  return `#${entry.id ?? "?"}`;
+}

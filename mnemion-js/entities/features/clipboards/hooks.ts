@@ -13,9 +13,9 @@
 // (constraints.ts / completion.ts import no manifest), so importing them at runtime
 // closes no kernel.ts → features → hooks cycle.
 
-import type { KernelContext, WriteHook, HookResult } from "../../Hive/kernel";
-import { CONSTRAINT_KEYS, COMPARISON_OP_KEYS, FIELD_SPEC_RESERVED } from "../../Hive/constraints";
-import { COMPLETION_METRICS, COMPLETION_METRIC_KEYS } from "../../Hive/completion";
+import type { KernelContext, WriteHook, HookResult } from "../../../shared/core/kernel-types";
+import { CONSTRAINT_KEYS, COMPARISON_OP_KEYS, FIELD_SPEC_RESERVED } from "./constraints";
+import { COMPLETION_METRICS, COMPLETION_METRIC_KEYS } from "./completion";
 
 type Err = { error: true; message: string };
 const err = (message: string): Err => ({ error: true, message });

@@ -19,43 +19,9 @@
 
 import { FEATURES } from "../features";
 import { composeEffects } from "../features/compose";
+import type { EffectContext, PatternEffect } from "../../shared/core/kernel-types";
 
-export interface EffectContext {
-  env: any;
-  /** A public URL on this instance (host is configuration, never request data). */
-  instanceUrl(path: string): string;
-  /** Post-response work that outlives the RPC (ctx.waitUntil). */
-  schedule(p: Promise<unknown>): void;
-  /** Run a queued system task. */
-  runTask(taskId: number, task: string): Promise<unknown>;
-  /** A narrow single-column read by id (literal pattern/field only). */
-  readField(pattern: string, id: number, field: string): unknown;
-  /** The ONLY trusted write an effect may perform: a born-hashed create through the
-   *  core's owner context. Returns the committed entry + the one-time raw secret. */
-  internalCreate(
-    pattern: string,
-    data: Record<string, unknown>,
-  ): Promise<{ entry?: any; error?: boolean; once?: Record<string, string> | null }>;
-  /** Fan a scratchpad post out to every live MCP session: nudges each subscriber's
-   *  client (notifications/resources/updated) so it re-reads the pad without polling.
-   *  Fire-and-forget (scheduled past the response); the scratchpad feature's only
-   *  reach into the core SessionDO↔HiveDO push channel. */
-  fanoutScratch(pad: string): void;
-}
-
-type Scratch = Record<string, unknown>;
-
-export interface PatternEffect {
-  before?(parsed: any, operation: string, ctx: EffectContext): Scratch | void;
-  after?(
-    entry: any,
-    result: any,
-    parsed: any,
-    operation: string,
-    scratch: Scratch,
-    ctx: EffectContext,
-  ): void | Promise<void>;
-}
+export type { EffectContext, PatternEffect };
 
 // PATTERN_EFFECTS is no longer a hand-written literal — it is COMPOSED from the
 // per-feature manifests in entities/features/. Each feature declares its

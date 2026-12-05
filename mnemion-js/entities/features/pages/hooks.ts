@@ -15,8 +15,8 @@
 // kernel.ts, so they're safe as runtime imports — the kernel.ts → features → hooks
 // back-edge stays type-only.
 
-import type { KernelContext, WriteHook } from "../../Hive/kernel";
-import { isKernelPattern } from "../../Hive/policy";
+import type { KernelContext, WriteHook } from "../../../shared/core/kernel-types";
+import { isKernelPattern } from "../../../shared/core/policy-primitives";
 import { validateBlocks } from "../../../shared/core/block-palette";
 import { URL_SLUG_RE } from "../../../shared/core/constants";
 

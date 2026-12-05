@@ -16,7 +16,7 @@
 // procedural pile by necessity: point-in-time history is not derivable.
 
 import { PRODUCT_NAME, URI_SCHEME, URI_PREFIX, uri, PUBLICATION_FORMATS } from "../../shared/core/constants";
-import { TOOLS } from "../Session/tools";
+import { TOOLS } from "../../shared/core/tools";
 import { seedDevData } from "../../shared/core/dev-seed";
 import { VIEW_TYPES, DEFAULT_VIEW_TYPE, describeViewPalette } from "../../shared/core/view-palette";
 import { KERNEL_WRITE_POLICY, SENSITIVE_COLUMNS, isAuditExempt, sensitiveColumns, findUnclassifiedSensitiveColumns, findUngatedCredentialMints, PLATFORM_RESERVED_TABLES, MEMBER_ROLES } from "./policy";
@@ -1501,7 +1501,7 @@ export function initializeSchema(db: any, env?: { MNEMION_SECRET?: string; DEV_S
       "SELECT COUNT(*) as c FROM _objects WHERE name NOT LIKE '\\_%' ESCAPE '\\'"
     ).one() as { c: number }).c;
     if (userPatterns === 0) {
-      seedDevData(db);
+      seedDevData(db, ensureAuditTriggers);
     }
   }
 }

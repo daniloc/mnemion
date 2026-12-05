@@ -24,38 +24,16 @@
 // cycle), and mergeDisjoint throws if a feature shadows a CORE pattern's hook.
 
 import { isKernelPattern, isValidWriteTarget, isVisibility, visibilityError, EXPOSED_VISIBILITIES, MEMBER_ROLES } from "./policy";
-import type { PatternClass } from "./evolution";
 import { PUBLICATION_FORMAT_SET } from "../../shared/core/constants";
+import { scopeMatches } from "../../shared/core/scope";
+import type { KernelContext, HookResult, CreateHook, WriteHook, ImmutableRule } from "../../shared/core/kernel-types";
 import { validateViewSpec, DEFAULT_VIEW_TYPE } from "../../shared/core/view-palette";
-import { checkLinkWrite, revalidateLink, parseEntryRef, type RelationsContext } from "./relations";
+import { checkLinkWrite, revalidateLink, parseEntryRef } from "./relations";
 import { FEATURES } from "../features";
 import { composeOnCreate, composeOnWrite, composeImmutable } from "../features/compose";
 
-export interface KernelContext {
-  patternExists(name: string): boolean;
-  facetMeta(pattern: string, facet: string): { type: string; options?: string[] } | null;
-  /** A pattern's class — "dataset" (structured records) or "knowledge" (default).
-   *  Used by the clipboards definition hook to require a dataset-class target. */
-  patternClass(name: string): PatternClass;
-  entryExists(pattern: string, id: number): boolean;
-  /** An active, non-archived member with this label exists in the roster. */
-  memberActive(label: string): boolean;
-  /** Read one column of one entry — used to resolve a row's existing values when
-   *  a partial update doesn't carry them (e.g. a _views config edit that omits
-   *  the target pattern). Returns null if the row/column is absent. */
-  entryField(pattern: string, id: number, field: string): unknown;
-  /** The relations registry's hands (db + existence probes). The `_links` hooks
-   *  delegate every link check to relations.ts through it. */
-  relations: RelationsContext;
-}
-
-export type HookResult = Record<string, unknown> | { error: true; message: string };
-export type CreateHook = (data: Record<string, unknown>, ctx: KernelContext) => HookResult;
-
-/** The shape of an IMMUTABLE / IMMUTABLE_AFTER_CREATE registry row. Exported so a
- *  feature can declare its pattern's immutable fields (in its own hooks.ts) against
- *  the same shape kernel.ts composes back in. */
-export interface ImmutableRule { fields: string[]; message: string }
+export { scopeMatches };
+export type { KernelContext, HookResult, CreateHook, WriteHook, ImmutableRule };
 
 // Which patterns the system writes itself (caches/audit logs) and which are
 // valid ingress/upload targets are derived from the write-class registry in
@@ -418,7 +396,7 @@ const CORE_ON_CREATE: Record<string, CreateHook> = {
 // both must validate against the view palette (the SSOT in view-palette.ts), so
 // a malformed or facet-missing spec is refused at the mutate chokepoint rather
 // than silently degrading in the renderer.
-export type WriteHook = (data: Record<string, unknown>, operation: string, ctx: KernelContext) => HookResult;
+// Write hooks run on create, update, and unarchive (not archive).
 
 const CORE_ON_WRITE: Record<string, WriteHook> = {
   // Endpoints and label are IMMUTABLE_AFTER_CREATE (refused before this runs), so
@@ -660,16 +638,6 @@ export function isBlockedFederationHost(host: string): boolean {
   const v4 = parseIPv4Literal(hostname);
   if (v4 && isPrivateIPv4(v4.a, v4.b)) return true;
 
-  return false;
-}
-
-// === Scope matching ===
-
-/** Check if tokenScope grants access for requiredScope. Hierarchical prefix match with : boundary. */
-export function scopeMatches(tokenScope: string, requiredScope: string): boolean {
-  if (tokenScope === "*") return true;
-  if (tokenScope === requiredScope) return true;
-  if (requiredScope.startsWith(tokenScope + ":")) return true;
   return false;
 }
 

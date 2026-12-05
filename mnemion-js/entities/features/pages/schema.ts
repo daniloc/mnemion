@@ -15,7 +15,7 @@
 // in the sibling pages/hooks.ts and compose into kernel.ts's ON_WRITE chokepoint via
 // the manifest — enforcement stays at applyKernelRules; only the declaration moved.
 
-import type { FeaturePattern } from "../feature";
+import type { FeaturePattern } from "../../../shared/core/kernel-types";
 import { describeBlockPalette } from "../../../shared/core/block-palette";
 
 export const patterns: FeaturePattern[] = [

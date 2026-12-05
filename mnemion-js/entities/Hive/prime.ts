@@ -37,6 +37,8 @@ export interface PrimeResult {
   linked?: LinkedItem[];
 }
 
+import { parseDbDate } from "../../shared/core/date";
+export { parseDbDate };
 import type { PatternClass } from "./evolution";
 import type { RelationDirection } from "../../shared/core/relation-view";
 
@@ -399,13 +401,6 @@ function entryAgeDays(db: any, pattern: string, id: number, entry: Record<string
 }
 
 /** SQLite datetime('now') emits "YYYY-MM-DD HH:MM:SS" in UTC with no zone marker — parse as UTC. */
-export function parseDbDate(s: string | undefined): number | null {
-  if (!s) return null;
-  const iso = s.includes("T") ? s : s.replace(" ", "T") + "Z";
-  const t = Date.parse(iso);
-  return Number.isNaN(t) ? null : t;
-}
-
 /** How far a one-hop expansion reaches. `recall` (prime): containment is followed
  *  upward only — a member recalls its container, a container never fans out to its
  *  members. `resolve`: every link in both directions, plus derived (chain) items. */

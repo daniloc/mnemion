@@ -10,7 +10,7 @@
 //    _fragment_access_log). The GC sweep + the notes themselves ARE the record.
 // No sensitive columns — a note is pad/kind/body, nothing secret.
 
-import type { KernelPolicy } from "../../Hive/policy";
+import type { KernelPolicy } from "../../../shared/core/policy-primitives";
 
 export const writePolicy: Record<string, KernelPolicy> = {
   _scratchpad: { class: "kernel_open" as KernelPolicy["class"], auditExempt: true },

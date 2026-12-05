@@ -14,7 +14,7 @@
 // owner-takeover; a malformed member-less token must be unusable rather than
 // defaulting to the owner sentinel.
 
-import { scopeMatches } from "../../entities/Hive/kernel";
+import { scopeMatches } from "../core/scope";
 import { OWNER_ACTOR } from "../core/constants";
 export { scopeMatches };
 

@@ -11,8 +11,7 @@
 //                  Re-exported below so the footprint is legible from the dir.
 //   systemDocs   → src/system-docs/http-io.md (shared HTTP-I/O doc)
 
-import type { Feature } from "../feature";
-import { servePage, servePageOg, servePageOgPng } from "../../../shared/Routing/routes/io";
+import type { Feature } from "../../../shared/core/kernel-types";
 import { patterns as pagesPatterns } from "./schema";
 import { onWrite as pagesOnWrite } from "./hooks";
 
@@ -36,9 +35,9 @@ export const pages: Feature = {
   // segment can't span a slash) but declaration order is preserved for clarity.
   // /page/ backendPrefix keeps an unmatched GET off the SPA shell.
   routes: [
-    { method: "GET", pattern: "/page/:path/og.svg", handler: servePageOg,    backendPrefix: "/page/" },
-    { method: "GET", pattern: "/page/:path/og.png", handler: servePageOgPng },
-    { method: "GET", pattern: "/page/:path",        handler: servePage },
+    { method: "GET", pattern: "/page/:path/og.svg", handler: "servePageOg",    backendPrefix: "/page/" },
+    { method: "GET", pattern: "/page/:path/og.png", handler: "servePageOgPng" },
+    { method: "GET", pattern: "/page/:path",        handler: "servePage" },
   ],
   effects: {
     _pages: {

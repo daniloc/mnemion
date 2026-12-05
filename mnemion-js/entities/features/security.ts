@@ -23,7 +23,7 @@
 // barrel composed write policy from one list and sensitive columns from another, and
 // the second omitted pages — with no egress totality oracle to catch it).
 
-import type { KernelPolicy, SensitiveColumn } from "../Hive/policy";
+import type { KernelPolicy, SensitiveColumn } from "../../shared/core/policy-primitives";
 import {
   writePolicy as documentsWritePolicy,
   sensitiveColumns as documentsSensitiveColumns,
