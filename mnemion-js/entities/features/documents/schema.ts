@@ -12,7 +12,7 @@
 // sibling ./hooks.ts (code, type-only kernel import), composed into kernel.ts's
 // ON_CREATE / IMMUTABLE registries and enforced at the applyKernelRules chokepoint.
 
-import type { FeaturePattern, FeatureMigration } from "../feature";
+import type { FeaturePattern, FeatureMigration } from "../../../shared/core/kernel-types";
 
 export const patterns: FeaturePattern[] = [
   {

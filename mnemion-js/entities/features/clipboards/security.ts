@@ -12,7 +12,7 @@
 // _federation_hosts / _shared, defining a clipboard takes a confirmation round-trip.
 // No sensitive columns: a clipboard's columns are form metadata, nothing secret.
 
-import type { KernelPolicy } from "../../Hive/policy";
+import type { KernelPolicy } from "../../../shared/core/policy-primitives";
 
 export const writePolicy: Record<string, KernelPolicy> = {
   _clipboards: {

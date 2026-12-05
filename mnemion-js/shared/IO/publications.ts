@@ -16,9 +16,9 @@
 // superseded entries are excluded by default because a publication projects
 // current truth.
 
-import { deriveLabel, type LabelFacet } from "../../entities/Hive/labels";
+import { deriveLabel, type LabelFacet } from "../core/labels";
 import { uri, type PublicationFormat } from "../core/constants";
-import { parseDbDate } from "../../entities/Hive/prime";
+import { parseDbDate } from "../core/date";
 
 export interface PublicationRow {
   path: string;

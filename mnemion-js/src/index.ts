@@ -5,13 +5,13 @@ import { HIVE_ID, HEX_TOKEN_RE } from "../shared/core/constants";
 import { Method, Auth, createRouter, cached, type Route, type RouteHandler, type Env } from "../shared/Routing/router";
 import { FEATURES } from "../entities/features";
 import { composeRoutes, assertWiredSlots } from "../entities/features/compose";
-import type { FeatureRoute } from "../entities/features/feature";
+import type { FeatureRoute, FeatureHandlerName } from "../entities/features/feature";
 import { logError } from "../shared/core/log";
 
 // Auth
 import { authorize, authVerify, setupPage, setupBegin, setupComplete, passkeyBegin, passkeyComplete, loginPage, loginBegin, loginComplete, loginVerify, revokeSessions, invitePage, inviteBegin, inviteComplete } from "../shared/Routing/routes/auth";
 // I/O
-import { serveSharedEntry, serveOutput, servePublication, receiveInput, upload, exportPattern } from "../shared/Routing/routes/io";
+import { serveSharedEntry, serveOutput, servePublication, receiveInput, upload, exportPattern, uploadDocument, serveDocument, servePage, servePageOg, servePageOgPng } from "../shared/Routing/routes/io";
 // Marketplace
 import { seedMarketplace, marketplaceToken, marketplaceGit } from "../shared/Routing/routes/marketplace";
 // Pages (JSON APIs the React SPA consumes)
@@ -93,6 +93,27 @@ const CORE_ROUTES: Route[] = [
 const FEATURE_METHODS: Record<FeatureRoute["method"], Method> = {
   GET: Method.GET, POST: Method.POST, ANY: Method.ANY,
 };
+const FEATURE_HANDLERS: Record<FeatureHandlerName, RouteHandler> = {
+  uploadDocument,
+  serveDocument,
+  servePage,
+  servePageOg,
+  servePageOgPng,
+};
+
+function resolveFeatureHandler(r: FeatureRoute): RouteHandler {
+  let handler: RouteHandler;
+  if (typeof r.handler === "string") {
+    handler = FEATURE_HANDLERS[r.handler];
+    if (!handler) {
+      throw new Error(`feature-route unknown handler: "${r.handler}" on ${r.method} ${r.pattern}`);
+    }
+  } else {
+    handler = r.handler as RouteHandler;
+  }
+  return r.cache ? cached(handler) : handler;
+}
+
 function toRoute(r: FeatureRoute): Route {
   return {
     method: FEATURE_METHODS[r.method],
@@ -101,9 +122,7 @@ function toRoute(r: FeatureRoute): Route {
     pattern: r.pattern,
     auth: r.auth ? (r.auth as Auth) : undefined,
     where: r.where,
-    // FeatureRoute.handler is typed loosely (sync|async, ctx: any) so the manifest
-    // stays router-runtime-free; the concrete handlers are all `RouteHandler`.
-    handler: r.handler as RouteHandler,
+    handler: resolveFeatureHandler(r),
   };
 }
 

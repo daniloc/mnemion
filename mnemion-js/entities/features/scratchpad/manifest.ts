@@ -16,7 +16,7 @@
 //                   channel itself lives in hive.ts + session.ts (the SessionDO↔HiveDO
 //                   seam this feature extends); the manifest only declares the trigger.
 
-import type { Feature } from "../feature";
+import type { Feature } from "../../../shared/core/kernel-types";
 import { patterns as scratchpadPatterns } from "./schema";
 import { onWrite as scratchpadOnWrite } from "./hooks";
 

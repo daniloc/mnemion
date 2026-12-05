@@ -31,76 +31,41 @@
 // computed at read time, never persisted, to avoid denormalizing the constant.
 
 import { FEATURE_WRITE_POLICY, FEATURE_SENSITIVE_COLUMNS, FEATURE_DECLARED_SENSITIVE } from "../features/security";
+import {
+  VISIBILITIES,
+  type Visibility,
+  EXPOSED_VISIBILITIES,
+  type ExposedVisibility,
+  isVisibility,
+  visibilityError,
+  MEMBER_ROLES,
+  type MemberRole,
+  WriteClass,
+  type ConsentCondition,
+  type ConsentPolicy,
+  type KernelPolicy,
+  isKernelPattern,
+  type SensitivityKind,
+  type SensitiveColumn,
+} from "../../shared/core/policy-primitives";
 
-// === Shared domain enums ===
-
-/** Visibility levels for served/shared resources (public, unlisted, private). */
-export const VISIBILITIES = ["public", "unlisted", "private"] as const;
-export type Visibility = (typeof VISIBILITIES)[number];
-
-/** Visibilities that actually expose a resource (used by _shared rows). */
-export const EXPOSED_VISIBILITIES = ["public", "unlisted"] as const;
-export type ExposedVisibility = (typeof EXPOSED_VISIBILITIES)[number];
-
-export function isVisibility(v: unknown): v is Visibility {
-  return typeof v === "string" && (VISIBILITIES as readonly string[]).includes(v);
-}
-
-export function visibilityError(v: unknown): string {
-  return `Invalid visibility "${String(v)}". Use "public", "unlisted", or "private".`;
-}
-
-/** Valid member roles in the _members roster. */
-export const MEMBER_ROLES = ["owner", "member"] as const;
-export type MemberRole = (typeof MEMBER_ROLES)[number];
-
-// === Write classes ===
-
-export enum WriteClass {
-  /** Agent-writable user pattern. The only valid ingress/upload write target. */
-  User = "user",
-  /** Agent-writable kernel pattern; no consent. NOT an ingress/upload target. */
-  Open = "kernel_open",
-  /** Agent-writable kernel pattern via the interactive MCP path only — a human
-   *  confirmation round-trip gates escalating writes. NOT an ingress/upload
-   *  target (HTTP paths can't satisfy the round-trip, so they can't reach it). */
-  Consent = "kernel_consent",
-  /** Never agent-writable — system caches/audit logs written by internal code. */
-  System = "system_only",
-}
-
-// When a Consent pattern's round-trip actually fires:
-//  - always:         every escalating create/update/unarchive needs confirmation.
-//  - on_expose:      only when the write exposes content over HTTP (visibility
-//                    non-private) — creating a private document is benign.
-//  - on_broad_token: only when minting a BROAD/portable token — full `*` access or a
-//                    whole-class read/write key (the kind an injected agent could mint
-//                    and EXFILTRATE as a standing credential). Narrow target-bound
-//                    (upload/document) and inert-until-approval (register) scopes are
-//                    benign and skip the round-trip. Predicate: isBroadTokenScope.
-//  - patch_only:     never round-tripped, but patch is still rejected. FORBIDDEN for a
-//                    credential-minting pattern (one with a `secret` column): create —
-//                    not patch — is the dangerous op there. findUngatedCredentialMints
-//                    enforces that as a totality oracle.
-type ConsentCondition = "always" | "on_expose" | "on_broad_token" | "patch_only";
-
-export interface ConsentPolicy {
-  condition: ConsentCondition;
-  /** Shown to the agent on the first (unconfirmed) call. */
-  message: string;
-}
-
-export interface KernelPolicy {
-  class: WriteClass;
-  consent?: ConsentPolicy;
-  // Behavioral flags that used to live as invisible, hand-maintained sets keyed
-  // by pattern name (prime's KERNEL_INCLUDE, schema's AUDIT_EXEMPT) with no
-  // totality check — a renamed pattern silently dropped out of recall / started
-  // churning the audit log. Folded in here so each kernel pattern's behavior is
-  // one row, covered by the same boot-time totality check as write class.
-  primeInclude?: boolean; // surface this kernel pattern in prime recall (default: kernel patterns are excluded)
-  auditExempt?: boolean;  // skip audit triggers (high-frequency append-only logs whose history is the data)
-}
+export {
+  VISIBILITIES,
+  type Visibility,
+  EXPOSED_VISIBILITIES,
+  type ExposedVisibility,
+  isVisibility,
+  visibilityError,
+  MEMBER_ROLES,
+  type MemberRole,
+  WriteClass,
+  type ConsentCondition,
+  type ConsentPolicy,
+  type KernelPolicy,
+  isKernelPattern,
+  type SensitivityKind,
+  type SensitiveColumn,
+};
 
 // === The registry ===
 //
@@ -231,12 +196,6 @@ export const KERNEL_WRITE_POLICY: Record<string, KernelPolicy> =
 
 // === Derivations — every gate reads through these, never re-derives ===
 
-/** The `_` namespace is reserved for the kernel (create_pattern refuses it), so
- *  a leading underscore is the exact, single definition of "kernel pattern." */
-export function isKernelPattern(pattern: string): boolean {
-  return pattern.startsWith("_");
-}
-
 /** The write class of any pattern. Unclassified kernel patterns fail CLOSED
  *  (System) — a new `_` table added without a policy row is denied, not opened. */
 export function writeClass(pattern: string): WriteClass {
@@ -288,9 +247,6 @@ export function isAuditExempt(pattern: string): boolean {
 // `verifyEgressTotality` (the DECLARED-domain totality — every column a feature
 // declares survives into the composed registry) and `findUnclassifiedSensitiveColumns`
 // (the complementary name heuristic — a secret-NAMED column with no policy at all).
-export type SensitivityKind = "secret" | "redact";
-export interface SensitiveColumn { column: string; kind: SensitivityKind }
-
 const CORE_SENSITIVE_COLUMNS: Record<string, SensitiveColumn[]> = {
   _access_tokens: [{ column: "token", kind: "secret" }],
   _passkeys: [{ column: "public_key", kind: "redact" }, { column: "credential_id", kind: "redact" }],

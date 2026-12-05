@@ -11,14 +11,18 @@
 // same isBlockedFederationHost SSRF guard as federation so the boundary is
 // defined once.
 
-import type { Env } from "../Routing/router";
-import { isBlockedFederationHost } from "../../entities/Hive/kernel";
-
 // === Types ===
 
+export interface WebEnv {
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  CLOUDFLARE_API_TOKEN?: string;
+}
+
 export interface WebContext {
-  env: Env;
+  env: WebEnv;
   db: any;
+  /** SSRF guard injected from the kernel (isBlockedFederationHost). */
+  isBlockedHost: (host: string) => boolean;
 }
 
 interface WebAdapter {
@@ -26,7 +30,7 @@ interface WebAdapter {
   // Matchers operate on the raw URI string, not a parsed URL — at:// URIs with
   // DID authorities (at://did:plc:.../...) are rejected by the WHATWG URL parser.
   match: (rawUrl: string) => boolean;
-  fetch: (rawUrl: string, env: Env) => Promise<{ content: string; metadata?: Record<string, unknown> }>;
+  fetch: (rawUrl: string, env: WebEnv) => Promise<{ content: string; metadata?: Record<string, unknown> }>;
   ttl: number; // seconds
 }
 
@@ -69,7 +73,7 @@ export async function resolveWeb(
     // mnemion:// URIs; the web-resolution path must too, or it becomes an
     // unguarded fetch primitive whose responses get cached and embedded into
     // prime recall.
-    if (isBlockedFederationHost(parsed.host)) {
+    if (ctx.isBlockedHost(parsed.host)) {
       return { content: "", url: rawUrl, source: "none", cached: false, metadata: { error: true, message: "Refusing to fetch non-public host" } };
     }
   }
@@ -209,7 +213,7 @@ function isBlueskyPost(rawUrl: string): boolean {
   return blueskyPost(rawUrl) !== null;
 }
 
-async function fetchBlueskyThread(rawUrl: string, _env: Env): Promise<{ content: string; metadata?: Record<string, unknown> }> {
+async function fetchBlueskyThread(rawUrl: string, _env: WebEnv): Promise<{ content: string; metadata?: Record<string, unknown> }> {
   const ref = blueskyPost(rawUrl);
   if (!ref) throw new Error("Not a Bluesky post reference");
   const { atUri, authority, rkey, depth } = ref;
@@ -368,7 +372,7 @@ function isHttpUrl(rawUrl: string): boolean {
   return rawUrl.startsWith("https://") || rawUrl.startsWith("http://");
 }
 
-async function fetchViaMarkdown(rawUrl: string, env: Env): Promise<{ content: string; metadata?: Record<string, unknown> }> {
+async function fetchViaMarkdown(rawUrl: string, env: WebEnv): Promise<{ content: string; metadata?: Record<string, unknown> }> {
   const accountId = env.CLOUDFLARE_ACCOUNT_ID;
   const apiToken = env.CLOUDFLARE_API_TOKEN;
 

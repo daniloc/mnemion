@@ -3,7 +3,7 @@
 // enforced at the applyKernelRules chokepoint. Imports ONLY TYPES from kernel.ts
 // (the no-cycle invariant).
 
-import type { KernelContext, WriteHook } from "../../Hive/kernel";
+import type { KernelContext, WriteHook } from "../../../shared/core/kernel-types";
 import { URL_SLUG_RE } from "../../../shared/core/constants";
 
 const MAX_BODY = 64 * 1024; // a coordination note, not a document

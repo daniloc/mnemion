@@ -10,7 +10,7 @@
 // access logs). created_by/updated_by (auto kernel columns) attribute each note to its
 // poster, so a fanout of agents can see who left what.
 
-import type { FeaturePattern } from "../feature";
+import type { FeaturePattern } from "../../../shared/core/kernel-types";
 
 export const patterns: FeaturePattern[] = [
   {

@@ -10,7 +10,7 @@
 // which of its columns must never leave the DO" — composed back into the effective
 // KERNEL_WRITE_POLICY / SENSITIVE_COLUMNS by entities/features/security.ts.
 
-import type { KernelPolicy, SensitiveColumn } from "../../Hive/policy";
+import type { KernelPolicy, SensitiveColumn } from "../../../shared/core/policy-primitives";
 
 export const writePolicy: Record<string, KernelPolicy> = {
   _documents: {

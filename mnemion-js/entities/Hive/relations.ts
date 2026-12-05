@@ -21,15 +21,8 @@ import { quoteIdent } from "../../shared/core/sql";
 import { isKernelPattern } from "./policy";
 import { dropColumn, rebuildTableWithout, recoverInterruptedRebuilds, rebuildLeftover, nullColumns } from "./audit-triggers";
 
-type DB = { exec: (sql: string, ...params: any[]) => { toArray: () => any[]; one: () => any } };
-
-/** What the link checks and change types need: the db plus the two existence
- *  probes the engine already exposes (active pattern, active entry). */
-export interface RelationsContext {
-  db: DB;
-  patternExists(name: string): boolean;
-  entryExists(pattern: string, id: number): boolean;
-}
+import type { RelationsContext, SqlDb as DB } from "../../shared/core/kernel-types";
+export type { RelationsContext };
 
 // === Behavior palette ===
 //

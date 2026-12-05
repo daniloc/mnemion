@@ -4,7 +4,7 @@
 //   patterns/writePolicy → schema.ts (_system_tasks DDL) + policy.ts
 //   routes               → src/index.ts (/dev/seed-vectors triggers the task path)
 
-import type { Feature } from "../feature";
+import type { Feature } from "../../../shared/core/kernel-types";
 
 export const systemTasks: Feature = {
   name: "system-tasks",

@@ -17,7 +17,7 @@ import { quoteIdent } from "../../shared/core/sql";
 import { evaluateMapping } from "./transform";
 import { bootSchema, applyTokenHashScrub } from "./schema";
 import { KERNEL_COLUMN_SET, STRUCTURAL_KERNEL_COLUMNS } from "./kernel-columns";
-import { expandShortcut, normalizeHost } from "./kernel";
+import { expandShortcut, normalizeHost, isBlockedFederationHost } from "./kernel";
 import { isKernelPattern, isValidWriteTarget, writeClass, seal, sealAll, secretColumn, SENSITIVE_COLUMNS, primeIncluded } from "./policy";
 import { deriveLabel } from "./labels";
 import { logError } from "../../shared/core/log";
@@ -763,7 +763,7 @@ export class HiveDO extends DurableObject {
   // === Web resolution (delegated to web.ts) ===
 
   private webCtx(): web.WebContext {
-    return { env: this.env as any, db: this.db };
+    return { env: this.env as any, db: this.db, isBlockedHost: isBlockedFederationHost };
   }
 
   private async resolveWeb(url: string, retain?: boolean): Promise<string> {

@@ -1,5 +1,5 @@
 import type { RouteHandler } from "../router";
-import { TOOLS } from "../../../entities/Session/tools";
+import { TOOLS } from "../../core/tools";
 
 export const queryIndex: RouteHandler = async (ctx) => {
   const raw = await ctx.hive.getIndex();

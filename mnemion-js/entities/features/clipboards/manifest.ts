@@ -19,7 +19,7 @@
 // documents/pages, this feature extends core — its declaration is feature-local, its
 // enforcement is the existing chokepoint. (See the Features.spec.md ## why.)
 
-import type { Feature } from "../feature";
+import type { Feature } from "../../../shared/core/kernel-types";
 import { patterns as clipboardsPatterns } from "./schema";
 import { onWrite as clipboardsOnWrite } from "./hooks";
 

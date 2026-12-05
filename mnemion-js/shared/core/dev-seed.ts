@@ -5,13 +5,19 @@
 
 import { PRODUCT_NAME, uri } from "./constants";
 import { quoteIdent } from "./sql";
-import { ensureAuditTriggers } from "../../entities/Hive/schema";
 
 type DB = { exec: (sql: string, ...params: any[]) => { toArray: () => any[]; one: () => any } };
 
 // === Helpers ===
 
-function pat(db: DB, name: string, desc: string, doctrine: string, facets: { name: string; type: string; required?: boolean; format?: string }[]) {
+function pat(
+  db: DB,
+  name: string,
+  desc: string,
+  doctrine: string,
+  facets: { name: string; type: string; required?: boolean; format?: string }[],
+  onTableCreated?: (db: DB, table: string) => void,
+) {
   const sqlTypes: Record<string, string> = { text: "TEXT", integer: "INTEGER", number: "REAL", boolean: "INTEGER", datetime: "TEXT", select: "TEXT" };
   const colDefs = facets.map(f => {
     let col = `${quoteIdent(f.name)} ${sqlTypes[f.type] || "TEXT"}`;
@@ -33,7 +39,7 @@ function pat(db: DB, name: string, desc: string, doctrine: string, facets: { nam
       name, f.name, f.type, f.required ? 1 : 0, f.format ?? null
     );
   }
-  ensureAuditTriggers(db, name);
+  onTableCreated?.(db, name);
 }
 
 function ins(db: DB, table: string, data: Record<string, unknown>): number {
@@ -46,32 +52,38 @@ function ins(db: DB, table: string, data: Record<string, unknown>): number {
 
 // === Seed ===
 
-export function seedDevData(db: DB): void {
+export function seedDevData(db: DB, onTableCreated?: (db: DB, table: string) => void): void {
+  const createPat = (
+    name: string,
+    desc: string,
+    doctrine: string,
+    facets: { name: string; type: string; required?: boolean; format?: string }[],
+  ) => pat(db, name, desc, doctrine, facets, onTableCreated);
   // Charter
   ins(db, "_charter", { key: "owner", value: "Local Developer" });
   ins(db, "_charter", { key: "purpose", value: "Development and testing" });
 
   // --- Patterns ---
 
-  pat(db, "goals", "High-level objectives and outcomes to work toward", "Record goals when the human establishes clear objectives. Keep them concise and outcome-oriented.", [
+  createPat("goals", "High-level objectives and outcomes to work toward", "Record goals when the human establishes clear objectives. Keep them concise and outcome-oriented.", [
     { name: "title", type: "text", required: true },
     { name: "status", type: "text" },
     { name: "notes", type: "text" },
   ]);
 
-  pat(db, "tasks", "Concrete work items that advance goals", "Create tasks for specific actionable work. Every task advances a goal: create it with _relate: {\"advances\": \"goals/<id>\"} (the relation is required).", [
+  createPat("tasks", "Concrete work items that advance goals", "Create tasks for specific actionable work. Every task advances a goal: create it with _relate: {\"advances\": \"goals/<id>\"} (the relation is required).", [
     { name: "title", type: "text", required: true },
     { name: "status", type: "text" },
     { name: "notes", type: "text" },
   ]);
 
-  pat(db, "notes", "Freeform observations, ideas, and journal entries", "Write notes freely. Date and context emerge naturally from timestamps.", [
+  createPat("notes", "Freeform observations, ideas, and journal entries", "Write notes freely. Date and context emerge naturally from timestamps.", [
     { name: "title", type: "text", required: true },
     { name: "body", type: "text" },
     { name: "tags", type: "text" },
   ]);
 
-  pat(db, "bookmarks", "Saved links with annotations", "Save URLs worth revisiting. Always include a reason — bare links are noise.", [
+  createPat("bookmarks", "Saved links with annotations", "Save URLs worth revisiting. Always include a reason — bare links are noise.", [
     { name: "url", type: "text", required: true, format: "link" }, // intrinsic: clickable everywhere
     { name: "title", type: "text", required: true },
     { name: "description", type: "text" },
@@ -80,7 +92,7 @@ export function seedDevData(db: DB): void {
 
   // A prose/knowledge pattern: entries are short essays, not records — the shape
   // the document view is built for (title + a lead + headed prose sections).
-  pat(db, "frames", "Reusable thinking primitives — a frame, why it holds, and where it applies", "Capture a frame when a way of seeing earns reuse. Each is an essay: state it, explain the mechanism, ground it in cases.", [
+  createPat("frames", "Reusable thinking primitives — a frame, why it holds, and where it applies", "Capture a frame when a way of seeing earns reuse. Each is an essay: state it, explain the mechanism, ground it in cases.", [
     { name: "title", type: "text", required: true },
     { name: "observation", type: "text" },
     { name: "resolution", type: "text" },
@@ -91,7 +103,7 @@ export function seedDevData(db: DB): void {
 
   // A dataset: numeric metrics for analysis, not prose. Stresses numeric
   // rendering (separators, right-align) and numeric sort.
-  pat(db, "tweets", "Posts and their engagement — tabular data for analysis, not prose", "Record a post with its metrics. Aggregate by year or engagement.", [
+  createPat("tweets", "Posts and their engagement — tabular data for analysis, not prose", "Record a post with its metrics. Aggregate by year or engagement.", [
     { name: "summary", type: "text", required: true },
     { name: "faves", type: "integer" },
     { name: "retweets", type: "integer" },

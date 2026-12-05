@@ -17,8 +17,8 @@
 // kernel.ts → features → hooks → kernel.ts RUNTIME cycle. Type imports are erased at
 // runtime, so the back-edge stays type-only and no cycle forms.
 
-import type { KernelContext, CreateHook, ImmutableRule } from "../../Hive/kernel";
-import { isVisibility, visibilityError } from "../../Hive/policy";
+import type { KernelContext, CreateHook, ImmutableRule } from "../../../shared/core/kernel-types";
+import { isVisibility, visibilityError } from "../../../shared/core/policy-primitives";
 
 export const immutable: Record<string, ImmutableRule> = {
   _documents: {

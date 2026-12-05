@@ -49,8 +49,8 @@ const LIMITS = {
   FACETS_PER_PATTERN: 64,
 };
 
-export const PATTERN_CLASSES = ["knowledge", "dataset"] as const;
-export type PatternClass = (typeof PATTERN_CLASSES)[number];
+import { PATTERN_CLASSES, type PatternClass } from "../../shared/core/kernel-types";
+export { PATTERN_CLASSES, type PatternClass };
 const PATTERN_CLASS_SET: ReadonlySet<string> = new Set(PATTERN_CLASSES);
 
 function validateName(kind: string, name: string): string | null {

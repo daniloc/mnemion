@@ -15,7 +15,7 @@
 // _clipboards ALTER ever lived in schema.ts's pile). The pre-mutation DEFINITION hooks
 // live in the sibling hooks.ts and compose into kernel.ts's ON_CREATE/ON_WRITE.
 
-import type { FeaturePattern } from "../feature";
+import type { FeaturePattern } from "../../../shared/core/kernel-types";
 
 export const patterns: FeaturePattern[] = [
   {

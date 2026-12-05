@@ -17,9 +17,15 @@
 //   - migrations: version numbers are globally unique + monotonic.
 //   - patterns / tools / routes: name/path uniqueness across features.
 
-import type { Feature, FeatureRoute, FeatureSystemDoc } from "./feature";
-import type { PatternEffect } from "../Hive/effects";
-import type { CreateHook, WriteHook, ImmutableRule } from "../Hive/kernel";
+import type {
+  Feature,
+  FeatureRoute,
+  FeatureSystemDoc,
+  PatternEffect,
+  CreateHook,
+  WriteHook,
+  ImmutableRule,
+} from "../../shared/core/kernel-types";
 
 /** Fold every feature's `effects` into the flat PATTERN_EFFECTS map.
  *  WHERE IT RUNS: module load of effects.ts (`PATTERN_EFFECTS = composeEffects(FEATURES)`).
