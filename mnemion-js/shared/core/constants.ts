@@ -31,6 +31,21 @@ export const IDENTIFIER_RE = /^[a-z_][a-z0-9_-]*$/;
 // inline at its single call site.
 export const HEX_TOKEN_RE = /^[a-fA-F0-9]+$/;
 
+// === URL-safe slug rule ===
+//
+// Shared by public page paths (/page/{path}) and scratchpad names
+// (mnemion://scratchpad/{pad}): starts with an ASCII letter or digit, then
+// letters, digits, dots, underscores, or hyphens.
+export const URL_SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
+
+// === Publication formats ===
+//
+// Canonical list of output formats a _publications entry can declare and
+// shared/IO/publications.ts renders.
+export const PUBLICATION_FORMATS = ["html", "rss", "json", "markdown"] as const;
+export type PublicationFormat = (typeof PUBLICATION_FORMATS)[number];
+export const PUBLICATION_FORMAT_SET: ReadonlySet<string> = new Set(PUBLICATION_FORMATS);
+
 // === Hive identity ===
 //
 // Mnemion is single-hive-per-deploy: one shared store that one or more members

@@ -17,7 +17,7 @@
 // current truth.
 
 import { deriveLabel, type LabelFacet } from "../../entities/Hive/labels";
-import { uri } from "../core/constants";
+import { uri, type PublicationFormat } from "../core/constants";
 import { parseDbDate } from "../../entities/Hive/prime";
 
 export interface PublicationRow {
@@ -92,19 +92,28 @@ function rfc822(sqliteDate: string | undefined): string {
 
 // === Dispatch ===
 
+type FormatRenderer = (
+  pub: PublicationRow,
+  title: string,
+  entries: Record<string, unknown>[],
+  ctx: RenderContext,
+) => Rendered;
+
+const FORMAT_RENDERERS: Record<PublicationFormat, FormatRenderer> = {
+  html: (pub, title, entries, ctx) => renderHtml(pub, title, entries, ctx),
+  rss: (pub, title, entries, ctx) => renderRss(pub, title, entries, ctx),
+  json: (pub, title, entries) => renderJson(pub, title, entries),
+  markdown: (pub, title, entries, ctx) => renderMarkdown(pub, title, entries, ctx),
+};
+
 export function renderPublication(
   pub: PublicationRow,
   entries: Record<string, unknown>[],
   ctx: RenderContext,
 ): Rendered {
   const title = pub.title || pub.path;
-  switch (pub.format) {
-    case "rss": return renderRss(pub, title, entries, ctx);
-    case "json": return renderJson(pub, title, entries);
-    case "markdown": return renderMarkdown(pub, title, entries, ctx);
-    case "html":
-    default: return renderHtml(pub, title, entries, ctx);
-  }
+  const renderer = FORMAT_RENDERERS[pub.format as PublicationFormat] ?? FORMAT_RENDERERS.html;
+  return renderer(pub, title, entries, ctx);
 }
 
 // === JSON ===

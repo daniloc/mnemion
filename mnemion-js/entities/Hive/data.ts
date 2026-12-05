@@ -19,6 +19,8 @@ import { coerceFacetValue, FACET_VALIDATORS } from "./facet-values";
 import { getMemoryPolicy } from "./prime";
 import { resolveUnlink, endStateViolations, touch, type Touched } from "./relations";
 import { uri } from "../../shared/core/constants";
+import { AGG_FN_SET } from "../../shared/core/block-palette";
+import type { PatternClass } from "./evolution";
 import { quoteIdent } from "../../shared/core/sql";
 import { logError } from "../../shared/core/log";
 import { validateFieldValue, compareValues } from "./constraints";
@@ -65,7 +67,7 @@ export interface DataContext {
   entryExists(pattern: string, id: number): boolean;
   hasKernelVersion(patternName: string): boolean;
   facetMeta(pattern: string, facet: string): { type: string; options?: string[]; resolution?: string } | null;
-  patternClass(name: string): "knowledge" | "dataset";
+  patternClass(name: string): PatternClass;
   /** The active clipboard bound to this pattern (a validated job-dispatch form), or
    *  null. A clipboard-bound pattern's writes are SUBMISSIONS — validated collect-all
    *  at the chokepoint, scored against the clipboard's completion contract. */
@@ -354,7 +356,7 @@ function suggestFacet(name: string, pattern: string, ctx: DataContext): string {
 
 // === Query ===
 
-const AGG_FNS = new Set(["count", "sum", "avg", "min", "max"]);
+const AGG_FNS = AGG_FN_SET;
 const ALIAS_RE = /^[a-z_][a-z0-9_]*$/i;
 // strftime formats for date bucketing — group a datetime facet by calendar period.
 const BUCKET_FORMATS: Record<string, string> = {

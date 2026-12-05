@@ -1,13 +1,15 @@
-import { memo, useRef, useMemo, useState, useEffect, type FC } from 'react';
+import { memo, useRef, useMemo, useState, type FC } from 'react';
 import * as Select from '@radix-ui/react-select';
 import * as Dialog from '@radix-ui/react-dialog';
 import { store, useEntry, usePatternEntries, type Entry } from './store';
 import type { ViewTypeId } from '../../shared/core/view-palette';
 import { resolveFormat } from '../../shared/core/format-palette';
+import { KERNEL_COLUMN_SET } from '../../shared/core/kernel-columns';
 import { RelationsSection } from './relations';
 import { resolveChart, chartQuery } from '../../shared/core/chart-spec';
 import { FacetValue } from './FacetValue';
 import { Chart } from './Chart';
+import { patchFacet, useApiJson, useSingleEntry } from './api';
 
 export interface Facet { name: string; type: string; options?: string[]; format?: string; }
 export interface ViewSpec { pattern: string; name: string; view_type: string; config: string | null; }
@@ -17,6 +19,7 @@ export interface ViewSpec { pattern: string; name: string; view_type: string; co
 export interface ViewConfig {
   group_by?: string; title?: string; columns?: string[]; fields?: string[];
   subtitle?: string; secondary?: string; meta?: string; sort?: string;
+  lead?: string; sections?: string[];
   metric?: string; agg?: string;
   mark?: string; x?: string; y?: string; series?: string; stack?: boolean; caption?: string;
   formats?: Record<string, string>;
@@ -26,7 +29,7 @@ export interface ViewConfig {
 // also serve as the no-view fallback.
 export interface ViewProps { pattern: string; facets: Facet[]; view?: ViewSpec | null; }
 
-const KERNEL_COLS = new Set(['id', 'version', 'created_at', 'updated_at', 'archived_at', 'created_by', 'updated_by']);
+const KERNEL_COLS = KERNEL_COLUMN_SET;
 
 export function parseConfig(v?: ViewSpec | null): ViewConfig {
   if (!v?.config) return {};
@@ -52,19 +55,11 @@ function valueOf(entry: Entry, name: string): string {
   return String(raw);
 }
 
-async function patchFacet(pattern: string, id: number, facet: string, value: string) {
-  await fetch(`/api/mutate/${pattern}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ operation: 'update', data: { id, [facet]: value } }),
-  });
-}
-
 /** Move a card to a column: optimistic (instant) + the write echoes back over the
  *  live socket as a granular delta, which confirms it. */
 function move(pattern: string, id: number, groupBy: string, col: string) {
   store.patchEntry(pattern, id, { [groupBy]: col });
-  patchFacet(pattern, id, groupBy, col);
+  void patchFacet(pattern, id, groupBy, col);
 }
 
 function useRenderCount(): number {
@@ -417,12 +412,9 @@ const ListRow = memo(function ListRow({ pattern, id, facets, cfg, onOpen }: { pa
 interface Rev { at: string; operation: string; actor: string | null; changes: { facet: string; from: unknown; to: unknown }[]; }
 
 function EntryHistory({ pattern, id, title, open, onClose }: { pattern: string; id: number; title: string; open: boolean; onClose: () => void }) {
-  const [revs, setRevs] = useState<Rev[] | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    setRevs(null);
-    fetch(`/api/history/${pattern}/${id}`).then((r) => r.json()).then((d) => setRevs(d.revisions || [])).catch(() => setRevs([]));
-  }, [open, pattern, id]);
+  const url = open ? `/api/history/${encodeURIComponent(pattern)}/${id}` : null;
+  const { data, error } = useApiJson<{ revisions?: Rev[] }>(url);
+  const revs = !open ? null : data ? (data.revisions || []) : error ? [] : null;
   const label = (op: string) => (op === 'INSERT' ? 'created' : op === 'DELETE' ? 'archived' : 'edited');
   return (
     <Dialog.Root open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
@@ -465,12 +457,7 @@ function EntryHistory({ pattern, id, title, open, onClose }: { pattern: string; 
 
 // === Peek (read-only popup of a related entry; opened by clicking a relation chip) ===
 export function PeekDialog({ pattern, id, facets, onClose }: { pattern: string; id: number; facets: Facet[]; onClose: () => void }) {
-  const [entry, setEntry] = useState<Entry | null>(null);
-  useEffect(() => {
-    setEntry(null);
-    fetch(`/api/query/${pattern}?filter=${encodeURIComponent('id=' + id)}&limit=1`)
-      .then((r) => r.json()).then((d) => setEntry((d.entries || [])[0] ?? null)).catch(() => setEntry(null));
-  }, [pattern, id]);
+  const entry = useSingleEntry(pattern, id);
   const titleFacet = facets.find((f) => f.type === 'text')?.name;
   const title = entry && titleFacet ? valueOf(entry, titleFacet) : `${pattern} #${id}`;
   return (
@@ -499,12 +486,7 @@ export function PeekDialog({ pattern, id, facets, onClose }: { pattern: string; 
 
 // === Entry card (one entry's facets, inline — used by the page `entry` block) ===
 export function EntryCard({ pattern, id, facets }: { pattern: string; id: number; facets: Facet[] }) {
-  const [entry, setEntry] = useState<Entry | null>(null);
-  useEffect(() => {
-    setEntry(null);
-    fetch(`/api/query/${pattern}?filter=${encodeURIComponent('id=' + id)}&limit=1`)
-      .then((r) => r.json()).then((d) => setEntry((d.entries || [])[0] ?? null)).catch(() => setEntry(null));
-  }, [pattern, id]);
+  const entry = useSingleEntry(pattern, id);
   const titleFacet = facets.find((f) => f.type === 'text')?.name;
   if (!entry) return <div className="status">loading…</div>;
   return (
@@ -583,33 +565,28 @@ export function ChartView({ pattern, view }: ViewProps) {
   // chart and the published/OG chart can't aggregate, sort, or bucket differently.
   const rc = resolveChart(cfg as Record<string, unknown>);
   const enc = encodeURIComponent;
-  const [data, setData] = useState<Record<string, unknown>[] | null>(null);
   // Re-fetch only when the charted columns change, not on every unrelated mutation
   // (depending on the whole `entries` array re-ran the aggregate fetch constantly).
   const sig = useMemo(
     () => entries.map((e) => `${e[rc.x ?? '']}|${rc.y ? e[rc.y] : ''}|${rc.series ? e[rc.series] : ''}`).join(';'),
     [entries, rc.x, rc.y, rc.series],
   );
-  useEffect(() => {
-    if (!rc.x) { setData([]); return; }
-    let live = true;
-    const done = (rows: Record<string, unknown>[]) => { if (live) setData(rows); };
-    const fail = () => { if (live) setData([]); };
-    const q = chartQuery(rc);
-    if (q.kind === 'scatter') {
-      // raw points: x,y per entry, no aggregation. NULL y coerces to 0 to match the server.
-      fetch(`/api/query/${pattern}?facets=${enc(q.facets ?? '')}&limit=${q.limit}`)
-        .then((r) => r.json())
-        .then((d) => done((d.entries || []).map((e: Record<string, unknown>) => ({ [rc.x!]: e[rc.x!], value: Number(rc.y ? e[rc.y] : 0) || 0 })))).catch(fail);
-    } else {
-      // series & aggregate share the wire shape — group_by/aggregate/sort/limit from q.
-      fetch(`/api/query/${pattern}?group_by=${enc(q.group_by ?? '')}&aggregate=${enc(q.aggregate ?? '')}&sort=${enc(q.sort ?? '')}&limit=${q.limit}`)
-        .then((r) => r.json()).then((d) => done(d.rows || [])).catch(fail);
+  const q = rc.x ? chartQuery(rc) : null;
+  const url = !q
+    ? null
+    : q.kind === 'scatter'
+      ? `/api/query/${enc(pattern)}?facets=${enc(q.facets ?? '')}&limit=${q.limit}`
+      : `/api/query/${enc(pattern)}?group_by=${enc(q.group_by ?? '')}&aggregate=${enc(q.aggregate ?? '')}&sort=${enc(q.sort ?? '')}&limit=${q.limit}`;
+  const { data: raw, error } = useApiJson<{ entries?: Record<string, unknown>[]; rows?: Record<string, unknown>[] }>(url, sig);
+  const data = useMemo(() => {
+    if (!rc.x) return [];
+    if (error) return [];
+    if (!raw) return null;
+    if (q?.kind === 'scatter') {
+      return (raw.entries || []).map((e) => ({ [rc.x!]: e[rc.x!], value: Number(rc.y ? e[rc.y] : 0) || 0 }));
     }
-    return () => { live = false; };
-    // sig stands in for `entries` — re-fetch only when the charted columns change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pattern, rc.mark, rc.groupBy, rc.x, rc.seriesGroup, rc.series, rc.y, rc.agg, sig]);
+    return raw.rows || [];
+  }, [rc.x, rc.y, q?.kind, raw, error]);
   if (!rc.x) return <div className="status">This chart needs an x facet (x or group_by).</div>;
   if (data === null) return <div className="status">loading…</div>;
   if (data.length === 0) return <div className="status">No data to chart.</div>;

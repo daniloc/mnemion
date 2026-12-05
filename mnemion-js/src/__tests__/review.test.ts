@@ -49,9 +49,10 @@ async function charter(store: Store, key: string, value: string) {
   await entry(store, "_charter", { key, value });
 }
 
-async function backdate(store: Store, table: string, id: number, column: string, days: number) {
+async function backdate(store: Store, table: string, id: number, column: string, days: number, from: Date = WED_NOON) {
+  const ts = new Date(from.getTime() - days * 86_400_000).toISOString().replace("T", " ").slice(0, 19);
   await runInDurableObject(store, async (_instance, state) => {
-    state.storage.sql.exec(`UPDATE "${table}" SET "${column}" = datetime('now', '-${days} days') WHERE id = ?`, id);
+    state.storage.sql.exec(`UPDATE "${table}" SET "${column}" = ? WHERE id = ?`, ts, id);
   });
 }
 

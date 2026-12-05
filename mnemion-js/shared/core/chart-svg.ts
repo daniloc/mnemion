@@ -4,7 +4,7 @@
 // cards. Marks: bar | line | area | scatter | pie | donut, single- or multi-series
 // (grouped/stacked), with a legend.
 
-import { seriesColor, compactNum, ROUND_MARKS, isContinuous, isStackable } from "./chart-spec";
+import { seriesColor, compactNum, ROUND_MARKS, isContinuous, isStackable, CHART_COLORS } from "./chart-spec";
 import { escapeXml } from "./escape";
 export { compactNum } from "./chart-spec";
 
@@ -18,7 +18,7 @@ export type ChartPayload =
 
 export interface ChartSvgOpts { width?: number; height?: number; accent?: string; bare?: boolean; labelSize?: number; stack?: boolean }
 
-const INK3 = "#8b867b", GRID = "#dcd8cd", PAPER = "#f1efe8";
+const INK3 = CHART_COLORS.ink3, GRID = CHART_COLORS.line, PAPER = CHART_COLORS.paper;
 const MONO = "font-family:'Spline Sans Mono',ui-monospace,monospace";
 
 // === Unified entry: dispatch a payload to the right mark renderer ============

@@ -18,13 +18,14 @@
 import type { KernelContext, WriteHook } from "../../Hive/kernel";
 import { isKernelPattern } from "../../Hive/policy";
 import { validateBlocks } from "../../../shared/core/block-palette";
+import { URL_SLUG_RE } from "../../../shared/core/constants";
 
 export const onWrite: Record<string, WriteHook> = {
   _pages(data: Record<string, unknown>, _operation: string, ctx: KernelContext) {
     // A page path becomes a public URL segment (/page/{path}) and a private
     // app anchor (/#page:{path}) — reject anything that isn't a URL-safe slug
     // before it can produce a broken page_url.
-    if (typeof data.path === "string" && !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(data.path)) {
+    if (typeof data.path === "string" && !URL_SLUG_RE.test(data.path)) {
       return { error: true, message: "Page path must be a URL-safe slug (letters, digits, ., _, -)." };
     }
     if (data.blocks === undefined) return data; // a partial update not touching blocks

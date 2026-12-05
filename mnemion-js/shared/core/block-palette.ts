@@ -63,8 +63,14 @@ export function isBlockType(s: string): s is BlockTypeId {
   return Object.prototype.hasOwnProperty.call(BLOCK_PALETTE, s);
 }
 
-const WIDTHS = new Set(["full", "half", "third"]);
-const AGGS = new Set(["count", "sum", "avg", "min", "max"]);
+export const BLOCK_WIDTHS = ["full", "half", "third"] as const;
+export type BlockWidth = (typeof BLOCK_WIDTHS)[number];
+const WIDTHS: ReadonlySet<string> = new Set(BLOCK_WIDTHS);
+
+export const AGG_FNS = ["count", "sum", "avg", "min", "max"] as const;
+export type AggFn = (typeof AGG_FNS)[number];
+export const AGG_FN_SET: ReadonlySet<string> = new Set(AGG_FNS);
+const AGGS = AGG_FN_SET;
 const MAX_BLOCKS = 32;
 
 export interface BlockValidationCtx {

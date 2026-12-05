@@ -4,8 +4,8 @@
 // (the no-cycle invariant).
 
 import type { KernelContext, WriteHook } from "../../Hive/kernel";
+import { URL_SLUG_RE } from "../../../shared/core/constants";
 
-const PAD_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/; // URL-safe slug (a pad name rides in mnemion://scratchpad/{pad})
 const MAX_BODY = 64 * 1024; // a coordination note, not a document
 
 // onWrite (not onCreate): _scratchpad is WriteClass.Open with no immutable fields, so an
@@ -15,7 +15,7 @@ export const onWrite: Record<string, WriteHook> = {
   _scratchpad(data: Record<string, unknown>, operation: string, _ctx: KernelContext) {
     // pad/kind are required on create; on a partial update validate only what's supplied.
     if (operation === "create" || data.pad !== undefined) {
-      if (typeof data.pad !== "string" || !PAD_RE.test(data.pad))
+      if (typeof data.pad !== "string" || !URL_SLUG_RE.test(data.pad))
         return { error: true, message: "pad is required and must be a URL-safe slug (letters, digits, ., _, -)." };
     }
     if (operation === "create" || data.kind !== undefined) {

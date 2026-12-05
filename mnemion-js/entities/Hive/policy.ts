@@ -32,6 +32,28 @@
 
 import { FEATURE_WRITE_POLICY, FEATURE_SENSITIVE_COLUMNS, FEATURE_DECLARED_SENSITIVE } from "../features/security";
 
+// === Shared domain enums ===
+
+/** Visibility levels for served/shared resources (public, unlisted, private). */
+export const VISIBILITIES = ["public", "unlisted", "private"] as const;
+export type Visibility = (typeof VISIBILITIES)[number];
+
+/** Visibilities that actually expose a resource (used by _shared rows). */
+export const EXPOSED_VISIBILITIES = ["public", "unlisted"] as const;
+export type ExposedVisibility = (typeof EXPOSED_VISIBILITIES)[number];
+
+export function isVisibility(v: unknown): v is Visibility {
+  return typeof v === "string" && (VISIBILITIES as readonly string[]).includes(v);
+}
+
+export function visibilityError(v: unknown): string {
+  return `Invalid visibility "${String(v)}". Use "public", "unlisted", or "private".`;
+}
+
+/** Valid member roles in the _members roster. */
+export const MEMBER_ROLES = ["owner", "member"] as const;
+export type MemberRole = (typeof MEMBER_ROLES)[number];
+
 // === Write classes ===
 
 export enum WriteClass {

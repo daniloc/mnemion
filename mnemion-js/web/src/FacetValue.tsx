@@ -2,6 +2,7 @@ import { type FC } from 'react';
 import * as Select from '@radix-ui/react-select';
 import { resolveFormat, type FormatId } from '../../shared/core/format-palette';
 import { store, usePatternEntries } from './store';
+import { patchFacet } from './api';
 
 // Renders one facet value per its resolved format (view override ?? facet
 // intrinsic ?? type default). Most formats are read-only displays; `select` is
@@ -29,14 +30,6 @@ function relDate(v: string): string {
   if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
   if (diff < 86400 * 30) return `${Math.floor(diff / 86400)}d ago`;
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-}
-
-async function writeFacet(pattern: string, id: number, facet: string, value: string) {
-  await fetch(`/api/mutate/${pattern}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ operation: 'update', data: { id, [facet]: value } }),
-  });
 }
 
 const TextValue: FC<FormatProps> = ({ value }) => <>{value}</>;
@@ -82,7 +75,7 @@ const SelectValue: FC<FormatProps> = ({ value, pattern, id, facet, options }) =>
   const opts = new Set(options ?? []);
   for (const e of entries) { const v = e[facet]; if (v != null && v !== '') opts.add(String(v)); }
   if (value) opts.add(value);
-  const onChange = (v: string) => { store.patchEntry(pattern, id, { [facet]: v }); void writeFacet(pattern, id, facet, v); };
+  const onChange = (v: string) => { store.patchEntry(pattern, id, { [facet]: v }); void patchFacet(pattern, id, facet, v); };
   return (
     <Select.Root value={value} onValueChange={onChange}>
       <Select.Trigger className="fv-select" aria-label={facet} onClick={(e) => e.stopPropagation()}>

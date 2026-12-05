@@ -59,12 +59,15 @@ export function buildRelatePayload(values: Record<string, string | string[] | nu
   return out;
 }
 
+export const RELATION_DIRECTIONS = ["out", "in"] as const;
+export type RelationDirection = (typeof RELATION_DIRECTIONS)[number];
+
 /** One linked item from resolve — the fields read here. */
 export interface LinkedItem {
   pattern: string;
   id: number;
   uri: string;
-  direction?: "out" | "in";
+  direction?: RelationDirection;
   relation?: string;
   label?: string;
   derived?: boolean;
@@ -75,7 +78,7 @@ export interface LinkedItem {
  *  side, its direction, whether it is derived, and the entries it reaches. */
 export interface RelationGroup {
   relation: string;
-  direction: "out" | "in";
+  direction: RelationDirection;
   derived: boolean;
   items: { pattern: string; id: number; uri: string }[];
 }

@@ -15,6 +15,8 @@
 import { quoteIdent } from "../../shared/core/sql";
 import { isAuditExempt, sensitiveColumns } from "./policy";
 
+export const AUDIT_OPS = ["insert", "update", "delete"] as const;
+
 // Audit exemption (high-frequency append-only logs whose change history is the
 // data itself — auditing them would just churn the bounded _mutation_log) is a
 // per-pattern behavior declared in the policy registry (policy.ts), alongside
@@ -73,7 +75,7 @@ export function ensureAuditTriggers(db: any, tableName: string): void {
  *  a no-op (the triggers are still rebuilt). Throws on a real SQLite refusal
  *  (an index or foreign key on the column) — callers decide how loud to be. */
 export function dropColumn(db: any, table: string, column: string): void {
-  for (const op of ["insert", "update", "delete"]) db.exec(`DROP TRIGGER IF EXISTS ${quoteIdent(`_audit_${table}_${op}`)}`);
+  for (const op of AUDIT_OPS) db.exec(`DROP TRIGGER IF EXISTS ${quoteIdent(`_audit_${table}_${op}`)}`);
   try {
     const cols = (db.exec(`PRAGMA table_info(${quoteIdent(table)})`).toArray() as { name: string }[]).map((c) => c.name);
     if (cols.includes(column)) db.exec(`ALTER TABLE ${quoteIdent(table)} DROP COLUMN ${quoteIdent(column)}`);
@@ -128,7 +130,7 @@ export function rebuildTableWithout(db: any, table: string, columns: string[]): 
   const seq = (() => { try { return (db.exec(`SELECT seq FROM sqlite_sequence WHERE name = ?`, table).toArray()[0] as any)?.seq ?? null; } catch { return null; } })();
   const cols = kept.map((c) => quoteIdent(c.name)).join(", ");
 
-  for (const op of ["insert", "update", "delete"]) db.exec(`DROP TRIGGER IF EXISTS ${quoteIdent(`_audit_${table}_${op}`)}`);
+  for (const op of AUDIT_OPS) db.exec(`DROP TRIGGER IF EXISTS ${quoteIdent(`_audit_${table}_${op}`)}`);
   try {
     db.exec(`CREATE TABLE ${tmp} (\n  ${defs.join(",\n  ")}\n)`);
     db.exec(`INSERT INTO ${tmp} (${cols}) SELECT ${cols} FROM ${t}`);
@@ -186,7 +188,7 @@ export function recoverInterruptedRebuilds(db: any): void {
  *  unobstructed by the other's foreign key. NOT NULL columns can't be cleared —
  *  SQLite refuses, and the caller reports it. */
 export function nullColumns(db: any, table: string, columns: string[]): void {
-  for (const op of ["insert", "update", "delete"]) db.exec(`DROP TRIGGER IF EXISTS ${quoteIdent(`_audit_${table}_${op}`)}`);
+  for (const op of AUDIT_OPS) db.exec(`DROP TRIGGER IF EXISTS ${quoteIdent(`_audit_${table}_${op}`)}`);
   try {
     db.exec(`UPDATE ${quoteIdent(table)} SET ${columns.map((c) => `${quoteIdent(c)} = NULL`).join(", ")}`);
   } finally {

@@ -16,6 +16,7 @@
 import { uri } from "../../shared/core/constants";
 import { quoteIdent } from "../../shared/core/sql";
 import { parseDbDate, getMemoryPolicy } from "./prime";
+import type { PatternClass } from "./evolution";
 import { IMMUTABLE } from "./kernel";
 import { listRelations, supersededBy, heldPatterns, type Relation } from "./relations";
 
@@ -23,7 +24,7 @@ export interface ReportsContext {
   db: any;
   /** A pattern's class: "dataset" (records, never stale) vs "knowledge". Bound by
    *  the DO over prime.getPatternClass. */
-  patternClass(name: string): "knowledge" | "dataset";
+  patternClass(name: string): PatternClass;
   /** The authoritative instance host (WORKER_HOST, else the live Host header).
    *  Bound by the DO because it reads DO instance state — kept off this module. */
   currentHost(): string;

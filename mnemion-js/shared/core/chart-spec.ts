@@ -17,6 +17,15 @@ export function isChartMark(s: string): s is ChartMark {
   return (CHART_MARKS as readonly string[]).includes(s);
 }
 
+// Chrome colors shared by both renderers (Recharts client + server SVG).
+// Mirrors notebook.css; kept here so neither renderer duplicates the hex codes.
+export const CHART_COLORS = {
+  ink: "#1b1a16",
+  ink3: "#8b867b",
+  line: "#dcd8cd",
+  paper: "#f1efe8",
+} as const;
+
 // Categorical palette — the notebook accent first, then a tuned spread that holds
 // up on the warm paper background (#f1efe8). Cycled by index for series/slices.
 export const SERIES_COLORS = [

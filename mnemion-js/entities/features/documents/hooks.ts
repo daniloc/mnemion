@@ -18,6 +18,7 @@
 // runtime, so the back-edge stays type-only and no cycle forms.
 
 import type { KernelContext, CreateHook, ImmutableRule } from "../../Hive/kernel";
+import { isVisibility, visibilityError } from "../../Hive/policy";
 
 export const immutable: Record<string, ImmutableRule> = {
   _documents: {
@@ -32,8 +33,7 @@ export const onCreate: Record<string, CreateHook> = {
       return { error: true, message: "title is required for _documents" };
     // r2_key/size/stored_at are IMMUTABLE (system-managed on upload) — see `immutable` above.
     const vis = (data.visibility as string) || "private";
-    if (!["private", "unlisted", "public"].includes(vis))
-      return { error: true, message: `Invalid visibility "${vis}". Use "private", "unlisted", or "public".` };
+    if (!isVisibility(vis)) return { error: true, message: visibilityError(vis) };
     data.visibility = vis;
     return data;
   },

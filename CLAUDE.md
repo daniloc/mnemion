@@ -383,8 +383,8 @@ non-React web build. The legacy Svelte surfaces (Canvas + the SSR notebook) are 
 ```bash
 cd mnemion-js
 npm install
-npm run dev          # concurrently: wrangler dev (DOs + DEV_SEED data, :8787) +
-                     # Vite HMR (:5173, proxies /api + /ws to the worker). Open :5173.
+npm run dev          # concurrently: wrangler dev (DOs + DEV_SEED data, :4281) +
+                     # Vite HMR (:4280, proxies /api + /ws to the worker). Open :4280.
 npm run build:web    # React SPA → dist/web
 npm run build:pages  # MCP render fragment → dist/fragment
 npm run types        # regenerate worker-configuration.d.ts from wrangler.toml
