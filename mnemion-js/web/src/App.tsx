@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import './notebook.css';
 import { store } from './store';
+import { fetchIndex, fetchPatternEntries } from './api';
 import { COMPONENTS, StackView, PeekDialog, type Facet, type ViewSpec } from './views';
 import { PageView, type Page } from './PageView';
 import { AlignmentPanel, CreateEntryDialog } from './relations';
@@ -63,9 +64,7 @@ export default function App() {
     pushHash(p.name);
     setLoading(true);
     try {
-      const res = await fetch(`/api/query/${p.name}`);
-      const data = await res.json();
-      store.load(p.name, data.entries || []);
+      store.load(p.name, await fetchPatternEntries(p.name));
     } catch { store.load(p.name, []); }
     setLoading(false);
   }
@@ -93,9 +92,11 @@ export default function App() {
     let retryMs = 3000;
 
     async function loadIndex(): Promise<Pattern[]> {
-      const res = await fetch('/api/index');
-      if (res.redirected || res.status === 401) { location.href = '/login'; return []; }
-      const idx = await res.json();
+      const idx = await fetchIndex<{
+        patterns?: Pattern[]; charter?: Record<string, string>; guidance?: string;
+        views?: ViewSpec[]; pages?: Page[]; relations?: RelationItem[];
+      }>();
+      if (!idx) return [];
       setPatterns(idx.patterns || []);
       setCharter(idx.charter || {});
       setGuidance(idx.guidance || '');
@@ -138,8 +139,7 @@ export default function App() {
           loadIndex();
           const sel = selRef.current;
           if (!msg.delta && sel && changed.includes(sel.name)) {
-            const res = await fetch(`/api/query/${sel.name}`);
-            store.load(sel.name, (await res.json()).entries || []);
+            store.load(sel.name, await fetchPatternEntries(sel.name));
           }
         } catch { /* ignore */ }
       };

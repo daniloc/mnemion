@@ -15,7 +15,10 @@ import { z } from "zod";
 import type { HiveDO } from "../Hive/hive";
 import { PRODUCT_NAME, URI_SCHEME, uri, HIVE_ID, OWNER_ACTOR } from "../../shared/core/constants";
 import { mutateGate, findGatedBatchOp, normalizeMutateData, isSingleOpData, consentKey } from "../Hive/mutate-gate";
-import { CHANGE_TYPE_NAMES } from "../Hive/evolution";
+import { CHANGE_TYPE_NAMES, FACET_TYPES, PATTERN_CLASSES } from "../Hive/evolution";
+import { VISIBILITIES } from "../Hive/policy";
+import { CONFLICT_CHECK_MODES } from "../Hive/prime";
+import { AGG_FNS } from "../../shared/core/block-palette";
 import { FORMAT_IDS } from "../../shared/core/format-palette";
 import { TOOLS } from "./tools";
 import { FRAGMENT_CSS } from "../../src/pages/render-styles";
@@ -422,11 +425,11 @@ Note: tools may need to be loaded before first use. If a tool call fails, load i
           type: z.enum(CHANGE_TYPE_NAMES).describe("Type of structural change"),
           pattern_name: z.string().optional().describe("Target pattern name"),
           pattern_description: z.string().optional().describe("Purpose of the pattern (for create_pattern)"),
-          pattern_class: z.enum(["knowledge", "dataset"]).optional().describe('Pattern class (for create_pattern/set_class). "knowledge" (default): prose recalled by meaning via prime. "dataset": structured records with enforced types, aggregated by query — excluded from prime/decay/stale.'),
+          pattern_class: z.enum(PATTERN_CLASSES).optional().describe('Pattern class (for create_pattern/set_class). "knowledge" (default): prose recalled by meaning via prime. "dataset": structured records with enforced types, aggregated by query — excluded from prime/decay/stale.'),
           doctrine: z.string().optional().describe("How this pattern should be used — required for create_pattern"),
           facets: z.array(z.object({
             name: z.string(),
-            type: z.enum(["text", "number", "integer", "boolean", "datetime", "select"]),
+            type: z.enum(FACET_TYPES),
             required: z.boolean().default(false),
             default_value: z.union([z.string(), z.number(), z.boolean(), z.null()]).optional(),
             options: z.array(z.string()).optional().describe("Allowed values (required for select type)"),
@@ -443,10 +446,10 @@ Note: tools may need to be loaded before first use. If a tool call fails, load i
           closed: z.array(z.string()).nullable().optional().describe("For set_options: the options that end an item (subset of options; null clears). Omit to keep the current declaration"),
           resolution: z.enum(["day", "instant"]).nullable().optional().describe("For set_resolution (pattern_name + facet): \"day\" is refused while any stored value carries a time of day; null/\"instant\" clears"),
           entry_id: z.number().optional().describe("Entry ID (for set_sharing)"),
-          visibility: z.enum(["public", "unlisted", "private"]).optional().describe("Sharing visibility (for set_sharing)"),
+          visibility: z.enum(VISIBILITIES).optional().describe("Sharing visibility (for set_sharing)"),
           policy: z.object({
             half_life_days: z.number().positive().nullable().optional().describe("Decay half-life in days for prime recall; null = no decay (default)"),
-            conflict_check: z.enum(["annotate", "off"]).optional().describe("Write-time semantic overlap advisory on create (default: annotate)"),
+            conflict_check: z.enum(CONFLICT_CHECK_MODES).optional().describe("Write-time semantic overlap advisory on create (default: annotate)"),
             exclusive_facets: z.array(z.string()).optional().describe("Facets where only one active entry per value should exist — duplicates get a supersession advisory"),
           }).nullable().optional().describe("Memory policy (for set_memory_policy; null clears the policy)"),
           // Relation vocabulary (declare_relation / amend_relation / retire_relation).
@@ -600,7 +603,7 @@ Note: tools may need to be loaded before first use. If a tool call fails, load i
         count_only: z.boolean().optional().describe("If true, return only the count matching the filters, not the entries"),
         group_by: z.string().optional().describe('Aggregate: comma-separated facets to group by. Bucket a datetime facet with "facet:unit" where unit is day|week|month|year (e.g. "created_at:month").'),
         aggregate: z.array(z.object({
-          fn: z.enum(["count", "sum", "avg", "min", "max"]),
+          fn: z.enum(AGG_FNS),
           facet: z.string().optional().describe("Facet to aggregate (omit for count → COUNT(*))"),
           as: z.string().optional().describe("Output name for this measure (default: fn or fn_facet)"),
         })).optional().describe("Aggregate measures computed over the rows. Combine with group_by, e.g. [{fn:'sum',facet:'amount'},{fn:'avg',facet:'amount'}]. Either group_by or aggregate switches query into aggregation mode."),

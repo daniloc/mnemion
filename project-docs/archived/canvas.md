@@ -1,3 +1,5 @@
+> **Status: Archived.** The Svelte Canvas surface and `_canvases` kernel pattern were retired in schema migration v16; kept here as historical context.
+
 We're going to add a new human interaction mode: Canvas. The user can create canvases to organize their thinking, and the agent can collaborate with them, reading and writing to those canvases.
   
 This will necessitate some new data types: a canvas type, along with `note `,   `group` and `link`:

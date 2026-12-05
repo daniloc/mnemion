@@ -14,19 +14,9 @@
 // The ordering is canonical (matches the agent-facing schema display and the
 // integrity check): id, version, then the timestamp + attribution columns.
 
-/** The full kernel column set, in canonical order. The source of truth. */
-export const KERNEL_COLUMNS = [
-  "id",
-  "version",
-  "created_at",
-  "updated_at",
-  "archived_at",
-  "created_by",
-  "updated_by",
-] as const;
+import { KERNEL_COLUMNS, KERNEL_COLUMN_SET } from "../../shared/core/kernel-columns";
 
-/** Membership set over the full kernel column list. */
-export const KERNEL_COLUMN_SET: ReadonlySet<string> = new Set(KERNEL_COLUMNS);
+export { KERNEL_COLUMNS, KERNEL_COLUMN_SET, type KernelColumn } from "../../shared/core/kernel-columns";
 
 const without = (...drop: string[]): readonly string[] =>
   KERNEL_COLUMNS.filter((c) => !drop.includes(c));

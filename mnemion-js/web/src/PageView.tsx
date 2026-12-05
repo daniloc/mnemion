@@ -1,7 +1,6 @@
-import { useState, useEffect } from 'react';
 import { ChartView, StackView, EntryCard, COMPONENTS, type Facet, type ViewSpec } from './views';
 import { isViewType } from '../../shared/core/view-palette';
-import { store } from './store';
+import { useApiJson, useLoadPattern } from './api';
 
 // Renders a page (a _pages entry): a grid of blocks, each a declarative reference
 // to data interpreted against a fixed renderer set — never code. Self-fetching
@@ -51,16 +50,10 @@ function MetricBlock({ block }: { block: Block }) {
   const pattern = String(block.pattern || '');
   const metric = block.metric ? String(block.metric) : undefined;
   const agg = String(block.agg || (metric ? 'sum' : 'count'));
-  const [val, setVal] = useState<number | null>(null);
-  useEffect(() => {
-    if (!pattern) return;
-    const aggregate = JSON.stringify([{ fn: agg, ...(metric ? { facet: metric } : {}), as: 'value' }]);
-    let live = true;
-    fetch(`/api/query/${pattern}?aggregate=${encodeURIComponent(aggregate)}`)
-      .then((r) => r.json()).then((d) => { if (live) setVal(Number((d.rows || [])[0]?.value ?? 0)); })
-      .catch(() => { if (live) setVal(null); });
-    return () => { live = false; };
-  }, [pattern, metric, agg]);
+  const aggregate = JSON.stringify([{ fn: agg, ...(metric ? { facet: metric } : {}), as: 'value' }]);
+  const url = pattern ? `/api/query/${encodeURIComponent(pattern)}?aggregate=${encodeURIComponent(aggregate)}` : null;
+  const { data } = useApiJson<{ rows?: { value?: unknown }[] }>(url);
+  const val = data ? Number((data.rows || [])[0]?.value ?? 0) : null;
   return (
     <div className="metric">
       <div className="metric-num">{val === null ? '—' : nf.format(val)}</div>
@@ -73,11 +66,7 @@ function ChartBlock({ block }: { block: Block }) {
   const pattern = String(block.pattern || '');
   // Load the pattern's entries into the shared store (like ViewBlock) so ChartView's
   // usePatternEntries subscription sees /ws deltas and the chart re-aggregates live.
-  useEffect(() => {
-    let live = true;
-    fetch(`/api/query/${pattern}`).then((r) => r.json()).then((d) => { if (live) store.load(pattern, d.entries || []); }).catch(() => {});
-    return () => { live = false; };
-  }, [pattern]);
+  useLoadPattern(pattern);
   // pass every chart key (mark/x/y/agg/title/caption…) through as the view config.
   const { type: _t, width: _w, pattern: _p, ...cfg } = block;
   const view: ViewSpec = { pattern, name: 'block', view_type: 'chart', config: JSON.stringify(cfg) };
@@ -89,11 +78,7 @@ function ChartBlock({ block }: { block: Block }) {
 function ViewBlock({ block, patterns, views }: { block: Block; patterns: PatternMeta[]; views: ViewSpec[] }) {
   const pattern = String(block.pattern || '');
   const facets = facetsOf(patterns, pattern);
-  useEffect(() => {
-    let live = true;
-    fetch(`/api/query/${pattern}`).then((r) => r.json()).then((d) => { if (live) store.load(pattern, d.entries || []); }).catch(() => {});
-    return () => { live = false; };
-  }, [pattern]);
+  useLoadPattern(pattern);
   // Explicit view_type+config on the block, else the pattern's own default view.
   let view: ViewSpec;
   if (block.view_type) {
@@ -121,13 +106,10 @@ function ListBlock({ block, patterns }: { block: Block; patterns: PatternMeta[] 
   const facets = facetsOf(patterns, pattern);
   const filter = block.filter ? String(block.filter) : '';
   const limit = Number(block.limit) || 10;
-  const [entries, setEntries] = useState<Record<string, unknown>[] | null>(null);
-  useEffect(() => {
-    const f = filter ? `&filter=${encodeURIComponent(filter)}` : '';
-    let live = true;
-    fetch(`/api/query/${pattern}?limit=${limit}${f}`).then((r) => r.json()).then((d) => { if (live) setEntries(d.entries || []); }).catch(() => { if (live) setEntries([]); });
-    return () => { live = false; };
-  }, [pattern, filter, limit]);
+  const f = filter ? `&filter=${encodeURIComponent(filter)}` : '';
+  const url = pattern ? `/api/query/${encodeURIComponent(pattern)}?limit=${limit}${f}` : null;
+  const { data, error } = useApiJson<{ entries?: Record<string, unknown>[] }>(url);
+  const entries = data ? (data.entries || []) : error ? [] : null;
   const titleFacet = facets.find((f) => f.type === 'text')?.name;
   if (!entries) return <div className="block-card status">loading…</div>;
   if (entries.length === 0) return <div className="block-card status">Nothing matches.</div>;

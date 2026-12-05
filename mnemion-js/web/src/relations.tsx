@@ -5,31 +5,13 @@ import {
   type RelationItem, type RelationGroup,
 } from '../../shared/core/relation-view';
 import { alignmentRelation, alignmentView, type AlignmentView, type LinkRow } from '../../shared/core/alignment-view';
+import { KERNEL_COLUMN_SET } from '../../shared/core/kernel-columns';
+import { fetchJson, mutatePattern, useEntryLabel } from './api';
 import type { Facet } from './views';
 
 // Relation surfaces (Phase 3, P3-E): thin renderers of the pure shapes in
 // shared/core/relation-view.ts. Which pickers a create form shows and how an
 // entry's relations group are both read off the registry — no per-pattern code.
-
-const KERNEL_COLS = new Set(['id', 'version', 'created_at', 'updated_at', 'archived_at', 'created_by', 'updated_by']);
-
-// === Entry labels (an entry chip shows its derived label, fetched + cached) ===
-
-const labelCache = new Map<string, string>();
-function useEntryLabel(pattern: string, id: number): string {
-  const key = `${pattern}/${id}`;
-  const [label, setLabel] = useState<string>(() => labelCache.get(key) ?? '');
-  useEffect(() => {
-    if (labelCache.has(key)) { setLabel(labelCache.get(key)!); return; }
-    let live = true;
-    fetch(`/api/label/${encodeURIComponent(pattern)}/${id}`)
-      .then((r) => r.json())
-      .then((d) => { const l = d.label || `#${id}`; labelCache.set(key, l); if (live) setLabel(l); })
-      .catch(() => { if (live) setLabel(`#${id}`); });
-    return () => { live = false; };
-  }, [pattern, id, key]);
-  return label;
-}
 
 /** A navigable entry chip: opens the entry as a peek wherever it is rendered. */
 export const EntryChip: FC<{ pattern: string; id: number }> = ({ pattern, id }) => {
@@ -52,13 +34,17 @@ export const EntryChip: FC<{ pattern: string; id: number }> = ({ pattern, id }) 
 export function RelationsSection({ pattern, id }: { pattern: string; id: number }) {
   const [groups, setGroups] = useState<RelationGroup[] | null>(null);
   useEffect(() => {
-    let live = true;
+    const ctrl = new AbortController();
     setGroups(null);
-    fetch('/api/resolve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uri: `mnemion://entry/${pattern}/${id}` }) })
-      .then((r) => r.json())
-      .then((d) => { if (live) setGroups(entryRelationsView(d.linked)); })
-      .catch(() => { if (live) setGroups([]); });
-    return () => { live = false; };
+    fetchJson<{ linked?: Parameters<typeof entryRelationsView>[0] }>('/api/resolve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uri: `mnemion://entry/${pattern}/${id}` }),
+      signal: ctrl.signal,
+    })
+      .then((d) => { if (!ctrl.signal.aborted) setGroups(entryRelationsView(d.linked)); })
+      .catch(() => { if (!ctrl.signal.aborted) setGroups([]); });
+    return () => ctrl.abort();
   }, [pattern, id]);
   if (!groups?.length) return null;
   return (
@@ -86,13 +72,13 @@ function useCandidates(patterns: string[]): { ref: string; pattern: string; id: 
   const [list, setList] = useState<{ ref: string; pattern: string; id: number }[]>([]);
   const key = patterns.join(',');
   useEffect(() => {
-    let live = true;
+    const ctrl = new AbortController();
     Promise.all(patterns.map((p) =>
-      fetch(`/api/query/${encodeURIComponent(p)}?limit=200`).then((r) => r.json())
-        .then((d) => ((d.entries || []) as { id: number }[]).map((e) => ({ ref: `${p}/${e.id}`, pattern: p, id: e.id })))
+      fetchJson<{ entries?: { id: number }[] }>(`/api/query/${encodeURIComponent(p)}?limit=200`, { signal: ctrl.signal })
+        .then((d) => (d.entries || []).map((e) => ({ ref: `${p}/${e.id}`, pattern: p, id: e.id })))
         .catch(() => [])))
-      .then((all) => { if (live) setList(all.flat()); });
-    return () => { live = false; };
+      .then((all) => { if (!ctrl.signal.aborted) setList(all.flat()); });
+    return () => ctrl.abort();
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   return list;
 }
@@ -135,7 +121,7 @@ export function CreateEntryDialog({ pattern, facets, relations, onClose, onCreat
   pattern: string; facets: Facet[]; relations: RelationItem[]; onClose: () => void; onCreated: () => void;
 }) {
   const fields = createRelationFields(pattern, relations);
-  const inputs = facets.filter((f) => !KERNEL_COLS.has(f.name));
+  const inputs = facets.filter((f) => !KERNEL_COLUMN_SET.has(f.name));
   const [values, setValues] = useState<Record<string, string>>({});
   const [rels, setRels] = useState<Record<string, string | string[]>>(() =>
     Object.fromEntries(fields.map((f) => [f.relation, f.cardinality === 'one' ? '' : []])));
@@ -150,11 +136,7 @@ export function CreateEntryDialog({ pattern, facets, relations, onClose, onCreat
     const relate = buildRelatePayload(rels);
     if (Object.keys(relate).length) data._relate = relate;
     try {
-      const res = await fetch(`/api/mutate/${encodeURIComponent(pattern)}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ operation: 'create', data }),
-      });
-      const out = await res.json();
+      const out = await mutatePattern<{ error?: boolean; message?: string }>(pattern, { operation: 'create', data });
       if (out.error) { setError(out.message || 'refused'); setBusy(false); return; }
       onCreated();
       onClose();
@@ -222,15 +204,18 @@ export function AlignmentPanel({ relations }: { relations: RelationItem[] }) {
 
   useEffect(() => {
     if (!relation) { setView(null); return; }
-    let live = true;
-    const ids = (p: string) => fetch(`/api/query/${encodeURIComponent(p)}?limit=1000&facets=id&sort=id`).then((r) => r.json())
-      .then((d) => ((d.entries || []) as { id: number }[]).map((e) => ({ pattern: p, id: e.id })));
-    const links = fetch(`/api/query/_links?limit=1000&filter=${encodeURIComponent(`label=${relation.name}`)}`).then((r) => r.json())
-      .then((d) => (d.entries || []) as LinkRow[]);
+    const ctrl = new AbortController();
+    const ids = (p: string) =>
+      fetchJson<{ entries?: { id: number }[] }>(`/api/query/${encodeURIComponent(p)}?limit=1000&facets=id&sort=id`, { signal: ctrl.signal })
+        .then((d) => (d.entries || []).map((e) => ({ pattern: p, id: e.id })));
+    const links = fetchJson<{ entries?: LinkRow[] }>(
+      `/api/query/_links?limit=1000&filter=${encodeURIComponent(`label=${relation.name}`)}`,
+      { signal: ctrl.signal },
+    ).then((d) => d.entries || []);
     Promise.all([Promise.all(relation.source.map(ids)), Promise.all(relation.target.map(ids)), links])
-      .then(([s, t, l]) => { if (live) setView(alignmentView(relation, s.flat(), t.flat(), l)); })
-      .catch(() => { if (live) setView(null); });
-    return () => { live = false; };
+      .then(([s, t, l]) => { if (!ctrl.signal.aborted) setView(alignmentView(relation, s.flat(), t.flat(), l)); })
+      .catch(() => { if (!ctrl.signal.aborted) setView(null); });
+    return () => ctrl.abort();
   }, [key, tick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!relation || !view) return null;

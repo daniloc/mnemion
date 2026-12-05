@@ -37,6 +37,12 @@ export interface PrimeResult {
   linked?: LinkedItem[];
 }
 
+import type { PatternClass } from "./evolution";
+import type { RelationDirection } from "../../shared/core/relation-view";
+
+export const CONFLICT_CHECK_MODES = ["annotate", "off"] as const;
+export type ConflictCheckMode = (typeof CONFLICT_CHECK_MODES)[number];
+
 /** One hop from an entry: one active link, or a derived (chain) connection. A link
  *  item carries its `direction` ("out": the reader is the source; "in": the
  *  target) and `relation`, the relation's name read from the reader's side (the
@@ -47,7 +53,7 @@ export interface LinkedItem {
   entry: Record<string, unknown>;
   uri: string;
   label?: string;
-  direction?: "out" | "in";
+  direction?: RelationDirection;
   relation?: string;
   /** Set on a derived (chain) item — computed at read time, never stored. */
   derived?: true;
@@ -55,7 +61,7 @@ export interface LinkedItem {
 
 export interface MemoryPolicy {
   half_life_days: number | null;
-  conflict_check: "annotate" | "off";
+  conflict_check: ConflictCheckMode;
   exclusive_facets: string[];
 }
 
@@ -71,7 +77,7 @@ export const CONFLICT_SIMILARITY = 0.8; // same-pattern KNN threshold for possib
 
 /** A pattern's class: "knowledge" (default — recalled by meaning) or "dataset"
  *  (structured records aggregated by computation, exempt from the memory machinery). */
-export function getPatternClass(db: any, pattern: string): "knowledge" | "dataset" {
+export function getPatternClass(db: any, pattern: string): PatternClass {
   try {
     const rows = db.exec("SELECT pattern_class FROM _objects WHERE name = ?", pattern).toArray() as any[];
     return rows[0]?.pattern_class === "dataset" ? "dataset" : "knowledge";

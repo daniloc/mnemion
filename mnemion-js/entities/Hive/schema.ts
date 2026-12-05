@@ -15,14 +15,14 @@
 // recoverable but a refusing one is not. Migrations are an append-only
 // procedural pile by necessity: point-in-time history is not derivable.
 
-import { PRODUCT_NAME, URI_SCHEME, URI_PREFIX, uri } from "../../shared/core/constants";
+import { PRODUCT_NAME, URI_SCHEME, URI_PREFIX, uri, PUBLICATION_FORMATS } from "../../shared/core/constants";
 import { TOOLS } from "../Session/tools";
 import { seedDevData } from "../../shared/core/dev-seed";
 import { VIEW_TYPES, DEFAULT_VIEW_TYPE, describeViewPalette } from "../../shared/core/view-palette";
-import { KERNEL_WRITE_POLICY, SENSITIVE_COLUMNS, isAuditExempt, sensitiveColumns, findUnclassifiedSensitiveColumns, findUngatedCredentialMints, PLATFORM_RESERVED_TABLES } from "./policy";
+import { KERNEL_WRITE_POLICY, SENSITIVE_COLUMNS, isAuditExempt, sensitiveColumns, findUnclassifiedSensitiveColumns, findUngatedCredentialMints, PLATFORM_RESERVED_TABLES, MEMBER_ROLES } from "./policy";
 import { KERNEL_COLUMN_SET } from "./kernel-columns";
 import { quoteIdent } from "../../shared/core/sql";
-import { ensureAuditTriggers, dropColumn } from "./audit-triggers";
+import { ensureAuditTriggers, dropColumn, AUDIT_OPS } from "./audit-triggers";
 import { migrateRelations, findLegacyRelations, findCycles, acyclicGraphs, findRequiredGaps, requiredGaps, activeRelations, NOT_LINK_TARGET_SQL, notLinkTargetPatternSql, PAST_DROP_HORIZON_SQL, containmentChildren, planReferenceFacets } from "./relations";
 import { FEATURES } from "../features";
 import { composePatterns, composeMigrations } from "../features/compose";
@@ -171,7 +171,7 @@ Adding a member is a two-step invite: (1) create the member here with label + di
     facets: [
       { name: "label", type: "text", required: true },
       { name: "display_name", type: "text", required: false },
-      { name: "role", type: "select", required: false, options: ["owner", "member"] },
+      { name: "role", type: "select", required: false, options: [...MEMBER_ROLES] },
       { name: "status", type: "select", required: false, options: ["active", "suspended"] },
     ],
   },
@@ -305,7 +305,7 @@ Adding a member is a two-step invite: (1) create the member here with label + di
       { name: "facets", type: "text", required: false },
       { name: "sort", type: "text", required: false },
       { name: "limit", type: "integer", required: false },
-      { name: "format", type: "select", required: true, options: ["html", "rss", "json", "markdown"] },
+      { name: "format", type: "select", required: true, options: [...PUBLICATION_FORMATS] },
       { name: "template", type: "text", required: false },
       { name: "css", type: "text", required: false },
       { name: "visibility", type: "text", required: false },
@@ -934,7 +934,7 @@ export function initializeSchema(db: any, env?: { MNEMION_SECRET?: string; DEV_S
 
   const RETIRED_TABLES = ["_auth_codes", "_upload_tokens", "_marketplace_tokens"];
   for (const old of RETIRED_TABLES) {
-    for (const op of ["insert", "update", "delete"]) {
+    for (const op of AUDIT_OPS) {
       try { db.exec(`DROP TRIGGER IF EXISTS "_audit_${old}_${op}"`); } catch {}
     }
     try { db.exec(`DROP TABLE IF EXISTS "${old}"`); } catch {}
@@ -1106,7 +1106,7 @@ export function initializeSchema(db: any, env?: { MNEMION_SECRET?: string; DEV_S
   // _fields metadata rows too, the way the v5 token-table consolidation does, so
   // the table leaves no agent-facing trace.
 
-  for (const op of ["insert", "update", "delete"]) {
+  for (const op of AUDIT_OPS) {
     try { db.exec(`DROP TRIGGER IF EXISTS "_audit__canvases_${op}"`); } catch {}
   }
   try { db.exec(`DROP TABLE IF EXISTS "_canvases"`); } catch {}
@@ -1212,7 +1212,7 @@ export function initializeSchema(db: any, env?: { MNEMION_SECRET?: string; DEV_S
       `SELECT name FROM _objects WHERE ${PAST_DROP_HORIZON_SQL} AND ${notLinkTargetPatternSql("_objects.name")}`
     ).toArray() as any[];
     for (const obj of expired) {
-      for (const op of ["insert", "update", "delete"]) {
+      for (const op of AUDIT_OPS) {
       try { db.exec(`DROP TRIGGER IF EXISTS ${quoteIdent(`_audit_${obj.name}_${op}`)}`); } catch {}
       }
       try { db.exec(`DROP TABLE IF EXISTS ${quoteIdent(obj.name)}`); } catch {}

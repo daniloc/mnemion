@@ -16,6 +16,7 @@
 // injected db, like data.ts / evolution.ts — HiveDO wires, never decides.
 
 import { uri } from "../../shared/core/constants";
+import type { RelationDirection } from "../../shared/core/relation-view";
 import { quoteIdent } from "../../shared/core/sql";
 import { isKernelPattern } from "./policy";
 import { dropColumn, rebuildTableWithout, recoverInterruptedRebuilds, rebuildLeftover, nullColumns } from "./audit-triggers";
@@ -506,7 +507,7 @@ export interface EntryLink {
   /** The canonical relation name stored on the link. */
   label: string;
   /** "out": the entry is the source; "in": the entry is the target. */
-  direction: "out" | "in";
+  direction: RelationDirection;
   /** The relation as read from the entry's side: its name out, its inverse in. */
   relation: string;
 }

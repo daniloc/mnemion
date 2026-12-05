@@ -459,7 +459,7 @@ export class HiveDO extends DurableObject {
   }
 
   /** A pattern's class: "dataset" (structured records) or "knowledge" (default). */
-  private patternClass(name: string): "knowledge" | "dataset" {
+  private patternClass(name: string): evo.PatternClass {
     return priming.getPatternClass(this.db, name);
   }
 

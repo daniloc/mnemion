@@ -15,7 +15,8 @@
 import { PRODUCT_NAME, uri } from "../../shared/core/constants";
 import { quoteIdent } from "../../shared/core/sql";
 import { ensureAuditTriggers, dropColumn, isRebuildName, REBUILD_SUFFIX } from "./audit-triggers";
-import { isKernelPattern } from "./policy";
+import { isKernelPattern, isVisibility, visibilityError } from "./policy";
+import { CONFLICT_CHECK_MODES } from "./prime";
 import { FACET_RESERVED_COLUMNS, USER_OVERRIDABLE_KERNEL_COLUMNS } from "./kernel-columns";
 import { isFormat, FORMAT_IDS } from "../../shared/core/format-palette";
 import type { StoreIndex, IndexFacetEntry } from "./reports";
@@ -36,7 +37,10 @@ export interface EvolutionContext {
 
 // === Constants ===
 
-const SQLITE_TYPE_MAP: Record<string, string> = {
+export const FACET_TYPES = ["text", "number", "integer", "boolean", "datetime", "select"] as const;
+export type FacetType = (typeof FACET_TYPES)[number];
+
+export const SQLITE_TYPE_MAP: Record<FacetType, string> = {
   text: "TEXT", number: "REAL", integer: "INTEGER", boolean: "INTEGER", datetime: "TEXT", select: "TEXT",
 };
 
@@ -45,7 +49,9 @@ const LIMITS = {
   FACETS_PER_PATTERN: 64,
 };
 
-const PATTERN_CLASSES = new Set(["knowledge", "dataset"]);
+export const PATTERN_CLASSES = ["knowledge", "dataset"] as const;
+export type PatternClass = (typeof PATTERN_CLASSES)[number];
+const PATTERN_CLASS_SET: ReadonlySet<string> = new Set(PATTERN_CLASSES);
 
 function validateName(kind: string, name: string): string | null {
   if (!name || name.length > LIMITS.NAME_MAX_LEN)
@@ -66,7 +72,7 @@ function validateFacets(
   for (const a of facets) {
     const nameErr = validateName("Facet", a.name);
     if (nameErr) return nameErr;
-    if (!SQLITE_TYPE_MAP[a.type]) return `Unknown facet type: ${a.type}`;
+    if (!(a.type in SQLITE_TYPE_MAP)) return `Unknown facet type: ${a.type}`;
     if (FACET_RESERVED_COLUMNS.has(a.name))
       return `Facet "${a.name}" is a kernel-provided column (auto-added to every pattern) and cannot be defined by the user`;
     if (existingFacets?.some((e) => e.name === a.name))
@@ -130,7 +136,7 @@ function facetToIndexEntry(a: any): IndexFacetEntry {
 }
 
 function facetToDDL(a: any): string {
-  let col = `${quoteIdent(a.name)} ${SQLITE_TYPE_MAP[a.type]}`;
+  let col = `${quoteIdent(a.name)} ${SQLITE_TYPE_MAP[a.type as FacetType]}`;
   if (a.required) col += " NOT NULL";
   if (a.default_value != null) {
     col += typeof a.default_value === "string"
@@ -204,7 +210,7 @@ const CHANGE_TYPES: Record<string, ChangeType> = {
         return `Too many facets: ${change.facets.length} exceeds limit of ${LIMITS.FACETS_PER_PATTERN}`;
       if (ctx.patternExists(change.pattern_name))
         return `Pattern "${change.pattern_name}" already exists`;
-      if (change.pattern_class != null && !PATTERN_CLASSES.has(change.pattern_class))
+      if (change.pattern_class != null && !PATTERN_CLASS_SET.has(change.pattern_class))
         return `Invalid pattern_class "${change.pattern_class}". Use "knowledge" (default) or "dataset".`;
       return validateFacets(change.facets, ctx);
     },
@@ -256,7 +262,7 @@ const CHANGE_TYPES: Record<string, ChangeType> = {
         return `Pattern "${change.pattern_name}" does not exist`;
       if (isKernelPattern(change.pattern_name))
         return `Pattern class applies to user patterns, not kernel pattern "${change.pattern_name}"`;
-      if (!PATTERN_CLASSES.has(change.pattern_class))
+      if (!PATTERN_CLASS_SET.has(change.pattern_class))
         return `Invalid pattern_class "${change.pattern_class}". Use "knowledge" or "dataset".`;
       // A clipboard requires a dataset-class target (so submitted values are coerced and
       // the completion log aggregates soundly — clipboards/hooks.ts enforces it at bind
@@ -341,8 +347,7 @@ const CHANGE_TYPES: Record<string, ChangeType> = {
       if (!ctx.entryExists(change.pattern_name, change.entry_id))
         return `Entry ${change.entry_id} not found in "${change.pattern_name}"`;
       const vis = change.visibility ?? "public";
-      if (!["public", "unlisted", "private"].includes(vis))
-        return `Invalid visibility "${vis}". Use "public", "unlisted", or "private".`;
+      if (!isVisibility(vis)) return visibilityError(vis);
       return null;
     },
     preview() { /* sharing doesn't alter the schema index */ },
@@ -488,7 +493,7 @@ const CHANGE_TYPES: Record<string, ChangeType> = {
       }
       if (p.half_life_days != null && (typeof p.half_life_days !== "number" || !(p.half_life_days > 0)))
         return "half_life_days must be a positive number of days, or null for no decay";
-      if (p.conflict_check != null && !["annotate", "off"].includes(p.conflict_check))
+      if (p.conflict_check != null && !(CONFLICT_CHECK_MODES as readonly string[]).includes(p.conflict_check))
         return `Invalid conflict_check "${p.conflict_check}". Use "annotate" or "off".`;
       if (p.exclusive_facets != null) {
         if (!Array.isArray(p.exclusive_facets) || p.exclusive_facets.some((f: unknown) => typeof f !== "string"))

@@ -8,6 +8,8 @@
 // This is shape-checking, not truth-adjudication: it never blocks a memory on
 // semantic grounds, so it sits beside the never-blocks doctrine.
 
+import type { FacetType } from "./evolution";
+
 export type Coerce = { ok: true; value: unknown } | { ok: false; error: string };
 
 // A finite number from a number, or from a NON-EMPTY numeric string — never via
@@ -61,7 +63,7 @@ export const FACET_VALIDATORS: Record<string, (v: unknown) => Coerce> = {
     return { ok: true, value: canonicalDatetime(s, t) };
   },
   select: (v) => ({ ok: true, value: v }), // option membership is checked separately
-};
+} satisfies Record<FacetType, (v: unknown) => Coerce>;
 
 /** What a write path knows about the facet it writes: its type, and for a
  *  datetime its declared resolution. */

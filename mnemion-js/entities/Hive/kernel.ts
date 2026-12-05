@@ -23,7 +23,9 @@
 // ONLY TYPES from this file, so the compose back-edge is type-only (no runtime
 // cycle), and mergeDisjoint throws if a feature shadows a CORE pattern's hook.
 
-import { isKernelPattern, isValidWriteTarget } from "./policy";
+import { isKernelPattern, isValidWriteTarget, isVisibility, visibilityError, EXPOSED_VISIBILITIES, MEMBER_ROLES } from "./policy";
+import type { PatternClass } from "./evolution";
+import { PUBLICATION_FORMAT_SET } from "../../shared/core/constants";
 import { validateViewSpec, DEFAULT_VIEW_TYPE } from "../../shared/core/view-palette";
 import { checkLinkWrite, revalidateLink, parseEntryRef, type RelationsContext } from "./relations";
 import { FEATURES } from "../features";
@@ -34,7 +36,7 @@ export interface KernelContext {
   facetMeta(pattern: string, facet: string): { type: string; options?: string[] } | null;
   /** A pattern's class — "dataset" (structured records) or "knowledge" (default).
    *  Used by the clipboards definition hook to require a dataset-class target. */
-  patternClass(name: string): "knowledge" | "dataset";
+  patternClass(name: string): PatternClass;
   entryExists(pattern: string, id: number): boolean;
   /** An active, non-archived member with this label exists in the roster. */
   memberActive(label: string): boolean;
@@ -256,7 +258,7 @@ const CORE_ON_CREATE: Record<string, CreateHook> = {
     if ((data.label as string) === "owner")
       return { error: true, message: 'The "owner" member is reserved for the hive founder and already exists.' };
     const role = (data.role as string) || "member";
-    if (!["owner", "member"].includes(role))
+    if (!(MEMBER_ROLES as readonly string[]).includes(role))
       return { error: true, message: `Invalid role "${role}". Use "member" (or "owner", reserved).` };
     if (role === "owner")
       return { error: true, message: 'Role "owner" is reserved for the founding member.' };
@@ -272,8 +274,7 @@ const CORE_ON_CREATE: Record<string, CreateHook> = {
     if (!data.path) return { error: true, message: "path is required for _outputs" };
     data.mime_type = data.mime_type || "text/plain";
     const vis = (data.visibility as string) || "public";
-    if (!["public", "unlisted", "private"].includes(vis))
-      return { error: true, message: `Invalid visibility "${vis}". Use "public", "unlisted", or "private".` };
+    if (!isVisibility(vis)) return { error: true, message: visibilityError(vis) };
     data.visibility = vis;
     return data;
   },
@@ -293,8 +294,7 @@ const CORE_ON_CREATE: Record<string, CreateHook> = {
     if (data.body_facet && !ctx.facetMeta(data.target_pattern as string, data.body_facet as string))
       return { error: true, message: `Facet "${data.body_facet}" does not exist on "${data.target_pattern}"` };
     const vis = (data.visibility as string) || "public";
-    if (!["public", "unlisted", "private"].includes(vis))
-      return { error: true, message: `Invalid visibility "${vis}". Use "public", "unlisted", or "private".` };
+    if (!isVisibility(vis)) return { error: true, message: visibilityError(vis) };
     data.visibility = vis;
     return data;
   },
@@ -371,7 +371,7 @@ const CORE_ON_CREATE: Record<string, CreateHook> = {
       return { error: true, message: `Kernel pattern "${data.source_pattern}" cannot be published — publications project user patterns only.` };
     if (!ctx.patternExists(data.source_pattern as string))
       return { error: true, message: `Pattern "${data.source_pattern}" does not exist` };
-    if (!data.format || !["html", "rss", "json", "markdown"].includes(data.format as string))
+    if (!data.format || !PUBLICATION_FORMAT_SET.has(data.format as string))
       return { error: true, message: `format is required for _publications. Use "html", "rss", "json", or "markdown".` };
     if (data.filters != null) {
       try {
@@ -385,8 +385,7 @@ const CORE_ON_CREATE: Record<string, CreateHook> = {
     if (data.limit != null && (typeof data.limit !== "number" || !(data.limit > 0)))
       return { error: true, message: "limit must be a positive number" };
     const vis = (data.visibility as string) || "public";
-    if (!["public", "unlisted", "private"].includes(vis))
-      return { error: true, message: `Invalid visibility "${vis}". Use "public", "unlisted", or "private".` };
+    if (!isVisibility(vis)) return { error: true, message: visibilityError(vis) };
     data.visibility = vis;
     return data;
   },
@@ -405,7 +404,7 @@ const CORE_ON_CREATE: Record<string, CreateHook> = {
     if (!ctx.entryExists(data.source_pattern as string, data.source_id as number))
       return { error: true, message: `Entry ${data.source_id} not found in "${data.source_pattern}"` };
     const vis = data.visibility || "public";
-    if (!["public", "unlisted"].includes(vis as string))
+    if (!(EXPOSED_VISIBILITIES as readonly string[]).includes(vis as string))
       return { error: true, message: `Invalid visibility "${vis}". Use "public" or "unlisted".` };
     data.visibility = vis;
     return data;

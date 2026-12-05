@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { ResponsiveContainer, BarChart, Bar, LineChart, Line, AreaChart, Area, ScatterChart, Scatter, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from 'recharts';
-import { seriesColor, pivotSeries, compactNum, isRound, isContinuous, isStackable } from '../../shared/core/chart-spec';
+import { seriesColor, pivotSeries, compactNum, isRound, isContinuous, isStackable, CHART_COLORS } from '../../shared/core/chart-spec';
 
 // A chart is a declarative spec → a renderer. This is the in-hive (client)
 // renderer, Recharts styled to the notebook aesthetic: one accent (or the shared
@@ -8,18 +8,16 @@ import { seriesColor, pivotSeries, compactNum, isRound, isContinuous, isStackabl
 // carries the argument. The SAME spec + palette drive the server/OG SVG renderer
 // (shared/core/chart-svg.ts) — the spec is the contract, the renderer is swappable.
 
-export { CHART_MARKS } from '../../shared/core/chart-spec';
 export interface ChartSpec {
   mark?: string; x?: string; y?: string; series?: string; stack?: boolean; agg?: string;
   title?: string; caption?: string;
 }
 type Row = Record<string, unknown>;
 
-// Concrete colors (SVG presentation attrs don't reliably resolve CSS var()).
-// Mirrors notebook.css; keep in sync.
-// Chrome colors (ink/line) only — series fills come from the shared palette
-// (seriesColor) so a 1-series and 2-series chart of the same data start identical.
-const C = { ink: '#1b1a16', ink3: '#8b867b', line: '#dcd8cd' } as const;
+// Chrome colors (ink/line) come from shared CHART_COLORS — series fills come
+// from the shared palette (seriesColor) so a 1-series and 2-series chart of
+// the same data start identical.
+const C = CHART_COLORS;
 const MONO = "'Spline Sans Mono', ui-monospace, monospace";
 // Axis ticks use the shared compactNum so labels match the server SVG exactly.
 const compact = (v: unknown) => compactNum(Number(v));

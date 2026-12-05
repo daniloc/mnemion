@@ -36,11 +36,3 @@ export function deriveLabel(entry: Record<string, unknown>, facets: LabelFacet[]
   }
   return `#${entry.id ?? "?"}`;
 }
-
-/**
- * Truncate a string to `max` chars, appending an ellipsis if truncated.
- */
-export function truncate(s: string, max: number): string {
-  if (s.length <= max) return s;
-  return s.slice(0, Math.max(0, max - 1)) + "…";
-}
