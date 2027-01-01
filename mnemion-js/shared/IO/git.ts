@@ -10,6 +10,7 @@
 // disk and no push path. Deliberately minimal — no delta compression, no write
 // support — because the only consumer is read-only clone.
 
+import { readLimitedBody } from "../core/body";
 import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
 import { PRODUCT_NAME } from "../core/constants";
@@ -232,7 +233,10 @@ export async function handleUploadPack(
   objects: GitObject[],
   headSha: string
 ): Promise<Response> {
-  const body = await request.text();
+  // A clone's want/have negotiation for one virtual repo is a few KB.
+  const raw = await readLimitedBody(request, 65_536);
+  if (!raw) return new Response("Request too large", { status: 413 });
+  const body = new TextDecoder().decode(raw);
   const isShallow = body.includes("deepen");
   const isDone = body.includes("done");
 
@@ -283,7 +287,8 @@ export function buildMarketplaceFiles(
   plugins: MarketplacePlugin[],
   ownerName: string = PRODUCT_NAME
 ): FileTree {
-  const files: FileTree = {};
+  // No prototype: a request for "constructor" or "toString" finds nothing.
+  const files: FileTree = Object.create(null);
 
   // .claude-plugin/marketplace.json
   files[".claude-plugin/marketplace.json"] = JSON.stringify(
@@ -302,6 +307,8 @@ export function buildMarketplaceFiles(
   );
 
   for (const plugin of plugins) {
+    // Names become paths and YAML lines: a slug only, or the plugin is skipped.
+    if (!isSlug(plugin.name)) continue;
     const pfx = `plugins/${plugin.name}`;
 
     // .claude-plugin/plugin.json
@@ -317,10 +324,11 @@ export function buildMarketplaceFiles(
 
     // Skills
     for (const skill of plugin.skills) {
+      if (!isSlug(skill.name)) continue;
       const fm = ["---", `name: ${skill.name}`];
-      if (skill.description) fm.push(`description: ${skill.description}`);
+      if (skill.description) fm.push(`description: ${JSON.stringify(oneLine(skill.description))}`);
       if (skill.argument_hint)
-        fm.push(`argument-hint: "${skill.argument_hint}"`);
+        fm.push(`argument-hint: ${JSON.stringify(oneLine(skill.argument_hint))}`);
       fm.push("---", "");
       files[`${pfx}/skills/${skill.name}/SKILL.md`] =
         fm.join("\n") + skill.skill_md;
@@ -393,13 +401,14 @@ export async function handleMarketplaceGit(
       filePath = ".claude-plugin/marketplace.json";
     }
 
-    const content = files[filePath];
+    const content = Object.hasOwn(files, filePath) ? files[filePath] : undefined;
     if (content !== undefined) {
       const ct = filePath.endsWith(".json") || filePath.endsWith(".mcp.json")
         ? "application/json"
-        : "text/plain";
+        : "text/plain; charset=utf-8";
+      // Served files are inert like every other served body.
       return new Response(content, {
-        headers: { "Content-Type": ct, "Cache-Control": "no-cache" },
+        headers: { "Content-Type": ct, "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'" },
       });
     }
   }
@@ -438,4 +447,13 @@ function u32be(buf: Uint8Array, offset: number, value: number): void {
   buf[offset + 1] = (value >>> 16) & 0xff;
   buf[offset + 2] = (value >>> 8) & 0xff;
   buf[offset + 3] = value & 0xff;
+}
+
+/** A plugin or skill name usable as a path segment and a YAML value. */
+function isSlug(name: unknown): name is string {
+  return typeof name === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(name);
+}
+
+function oneLine(s: string): string {
+  return String(s).replace(/[\r\n]+/g, " ");
 }

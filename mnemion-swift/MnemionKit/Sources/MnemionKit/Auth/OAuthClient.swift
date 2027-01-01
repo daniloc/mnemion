@@ -96,8 +96,14 @@ public struct OAuthClient: Sendable {
         var s = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.isEmpty { return nil }
         if !s.contains("://") { s = "https://" + s }
-        guard var comps = URLComponents(string: s), let host = comps.host, !host.isEmpty,
-              comps.scheme == "https" || (comps.scheme == "http" && Self.isLocal(host)) else { return nil }
+        guard var comps = URLComponents(string: s), let host = comps.host?.lowercased(), !host.isEmpty else { return nil }
+        let scheme = comps.scheme?.lowercased()
+        guard scheme == "https" || (scheme == "http" && Self.isLocal(host)) else { return nil }
+        comps.scheme = scheme
+        comps.host = host
+        // An origin carries no credentials: drop any user:password in the input.
+        comps.user = nil
+        comps.password = nil
         comps.path = ""
         comps.query = nil
         comps.fragment = nil

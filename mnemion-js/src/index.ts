@@ -34,40 +34,40 @@ export { SessionDO, HiveDO };
 
 const CORE_ROUTES: Route[] = [
   // Auth & passkeys
-  { method: Method.GET,  pattern: "/authorize",            handler: authorize },
-  { method: Method.POST, pattern: "/auth/verify",          handler: authVerify },
-  { method: Method.GET,  pattern: "/setup",                auth: Auth.CONFIGURED, handler: setupPage },
-  { method: Method.POST, pattern: "/setup/begin",          auth: Auth.CONFIGURED, handler: setupBegin },
-  { method: Method.POST, pattern: "/setup/complete",       auth: Auth.CONFIGURED, handler: setupComplete },
-  { method: Method.POST, pattern: "/auth/passkey/begin",   handler: passkeyBegin },
-  { method: Method.POST, pattern: "/auth/passkey/complete", handler: passkeyComplete },
+  { method: Method.GET,  pattern: "/authorize",            limit: "public", handler: authorize },
+  { method: Method.POST, pattern: "/auth/verify",          limit: "public", handler: authVerify },
+  { method: Method.GET,  pattern: "/setup",                auth: Auth.CONFIGURED, limit: "public", handler: setupPage },
+  { method: Method.POST, pattern: "/setup/begin",          auth: Auth.CONFIGURED, limit: "public", handler: setupBegin },
+  { method: Method.POST, pattern: "/setup/complete",       auth: Auth.CONFIGURED, limit: "public", handler: setupComplete },
+  { method: Method.POST, pattern: "/auth/passkey/begin",   limit: "public", handler: passkeyBegin },
+  { method: Method.POST, pattern: "/auth/passkey/complete", limit: "public", handler: passkeyComplete },
 
   // Invite approval (human passkey gate before a register token can be used)
-  { method: Method.GET,  pattern: "/invite/:token",          auth: Auth.CONFIGURED, where: { token: HEX_TOKEN_RE }, handler: invitePage },
-  { method: Method.POST, pattern: "/invite/:token/begin",    auth: Auth.CONFIGURED, where: { token: HEX_TOKEN_RE }, handler: inviteBegin },
-  { method: Method.POST, pattern: "/invite/:token/complete", auth: Auth.CONFIGURED, where: { token: HEX_TOKEN_RE }, handler: inviteComplete },
+  { method: Method.GET,  pattern: "/invite/:token",          auth: Auth.CONFIGURED, where: { token: HEX_TOKEN_RE }, limit: "public", handler: invitePage },
+  { method: Method.POST, pattern: "/invite/:token/begin",    auth: Auth.CONFIGURED, where: { token: HEX_TOKEN_RE }, limit: "public", handler: inviteBegin },
+  { method: Method.POST, pattern: "/invite/:token/complete", auth: Auth.CONFIGURED, where: { token: HEX_TOKEN_RE }, limit: "public", handler: inviteComplete },
 
   // Approval of an action an agent asked for (human passkey gate on every consent-gated write)
-  { method: Method.GET,  pattern: "/approve/:id",            auth: Auth.CONFIGURED, where: { id: /^[0-9a-f]{32}$/ }, handler: approvalPageRoute },
-  { method: Method.POST, pattern: "/approve/:id/begin",      auth: Auth.CONFIGURED, where: { id: /^[0-9a-f]{32}$/ }, handler: approvalBegin },
-  { method: Method.POST, pattern: "/approve/:id/complete",   auth: Auth.CONFIGURED, where: { id: /^[0-9a-f]{32}$/ }, handler: approvalComplete },
-  { method: Method.GET,  pattern: "/auth/webauthn.js",       handler: webauthnScript },
+  { method: Method.GET,  pattern: "/approve/:id",            auth: Auth.CONFIGURED, where: { id: /^[0-9a-f]{32}$/ }, limit: "public", handler: approvalPageRoute },
+  { method: Method.POST, pattern: "/approve/:id/begin",      auth: Auth.CONFIGURED, where: { id: /^[0-9a-f]{32}$/ }, limit: "public", handler: approvalBegin },
+  { method: Method.POST, pattern: "/approve/:id/complete",   auth: Auth.CONFIGURED, where: { id: /^[0-9a-f]{32}$/ }, limit: "public", handler: approvalComplete },
+  { method: Method.GET,  pattern: "/auth/webauthn.js",       limit: "public", handler: webauthnScript },
 
   // Session login (for browser pages)
-  { method: Method.GET,  pattern: "/login",                auth: Auth.CONFIGURED, handler: loginPage },
-  { method: Method.POST, pattern: "/login/begin",          auth: Auth.CONFIGURED, handler: loginBegin },
-  { method: Method.POST, pattern: "/login/complete",       auth: Auth.CONFIGURED, handler: loginComplete },
-  { method: Method.POST, pattern: "/login/verify",         auth: Auth.CONFIGURED, handler: loginVerify },
+  { method: Method.GET,  pattern: "/login",                auth: Auth.CONFIGURED, limit: "public", handler: loginPage },
+  { method: Method.POST, pattern: "/login/begin",          auth: Auth.CONFIGURED, limit: "public", handler: loginBegin },
+  { method: Method.POST, pattern: "/login/complete",       auth: Auth.CONFIGURED, limit: "public", handler: loginComplete },
+  { method: Method.POST, pattern: "/login/verify",         auth: Auth.CONFIGURED, limit: "public", handler: loginVerify },
   { method: Method.POST, pattern: "/sessions/revoke",      auth: Auth.SECRET, handler: revokeSessions },
 
   // HTTP I/O
-  { method: Method.GET,  pattern: "/o/entry/:pattern/:id", where: { id: /^\d+$/ }, handler: cached(serveSharedEntry) },
-  { method: Method.GET,  pattern: "/o/:path",              handler: cached(serveOutput) },
-  { method: Method.GET,  pattern: "/p/:path",              handler: cached(servePublication) },
+  { method: Method.GET,  pattern: "/o/entry/:pattern/:id", where: { id: /^\d+$/ }, limit: "public", handler: cached(serveSharedEntry) },
+  { method: Method.GET,  pattern: "/o/:path",              limit: "public", handler: cached(serveOutput) },
+  { method: Method.GET,  pattern: "/p/:path",              limit: "public", handler: cached(servePublication) },
   // /page/* (pages feature) and /f/* (documents feature) routes are declared in
   // their feature manifests and appended below via composeRoutes(FEATURES).
-  { method: Method.POST, pattern: "/i/:path",              handler: receiveInput },
-  { method: Method.POST, pattern: "/upload/:token",        where: { token: HEX_TOKEN_RE }, handler: upload },
+  { method: Method.POST, pattern: "/i/:path",              limit: "ingress", handler: receiveInput },
+  { method: Method.POST, pattern: "/upload/:token",        where: { token: HEX_TOKEN_RE }, limit: "ingress", handler: upload },
   { method: Method.GET,  pattern: "/export/:pattern",       auth: Auth.SESSION, handler: exportPattern },
 
   // Pages (JSON APIs for the React SPA; the SPA itself is served as static assets)
@@ -90,7 +90,7 @@ const CORE_ROUTES: Route[] = [
   { method: Method.ANY,  pattern: "/dev/seed-vectors",      auth: Auth.SECRET, handler: seedVectors },
   { method: Method.ANY,  pattern: "/dev/seed-marketplace", auth: Auth.DEV, handler: seedMarketplace },
   { method: Method.ANY,  pattern: "/marketplace/token",    auth: Auth.SECRET, handler: marketplaceToken },
-  { method: Method.ANY,  pattern: "/marketplace*",         handler: marketplaceGit },
+  { method: Method.ANY,  pattern: "/marketplace*",         limit: "public", handler: marketplaceGit },
 ];
 
 // Feature routes carry their `method`/`auth` as plain strings (the manifest is
@@ -107,6 +107,7 @@ function toRoute(r: FeatureRoute): Route {
     pattern: r.pattern,
     auth: r.auth ? (r.auth as Auth) : undefined,
     where: r.where,
+    limit: r.limit,
     // FeatureRoute.handler is typed loosely (sync|async, ctx: any) so the manifest
     // stays router-runtime-free; the concrete handlers are all `RouteHandler`.
     handler: r.handler as RouteHandler,
@@ -137,7 +138,7 @@ const FEATURE_ROUTES = composeRoutes(FEATURES, {
 });
 
 // Full surface = core (above) + per-feature routes (in their manifests).
-const routes: Route[] = [...CORE_ROUTES, ...FEATURE_ROUTES.map(toRoute)];
+export const routes: Route[] = [...CORE_ROUTES, ...FEATURE_ROUTES.map(toRoute)];
 
 const dispatch = createRouter(routes);
 

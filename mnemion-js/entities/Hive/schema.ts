@@ -249,7 +249,7 @@ Adding a member is a two-step invite: (1) create the member here with label + di
   },
   {
     name: "_inputs",
-    description: "HTTP ingress endpoints. Each entry accepts POST /i/{path} and creates entries in target_pattern. Supports facet_mapping DSL for JSON body transformation.",
+    description: "HTTP ingress endpoints. Each entry accepts POST /i/{path} and creates entries in target_pattern. Supports facet_mapping DSL for JSON body transformation. Private by default (accepts nothing); opening one to the public or to token holders, or editing one that is open, needs a person to approve it.",
     doctrine: "Create ingress endpoints when the human wants to receive external data. Validate facet_mapping DSL before saving. Always specify target_pattern.",
     ddl: `CREATE TABLE IF NOT EXISTS "_inputs" (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -257,7 +257,7 @@ Adding a member is a two-step invite: (1) create the member here with label + di
       "target_pattern" TEXT NOT NULL,
       "body_facet" TEXT,
       "facet_mapping" TEXT,
-      "visibility" TEXT NOT NULL DEFAULT 'public',
+      "visibility" TEXT NOT NULL DEFAULT 'private',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       archived_at TEXT,

@@ -78,6 +78,10 @@ export const PATTERN_MAX_INPUT = 4096;
  */
 export function regexShapeError(source: string): string | null {
   if (/\\[1-9]|\\k</.test(source)) return "backreferences aren't allowed";
+  // Unbounded repetitions in sequence multiply: k of them over n characters can
+  // cost n^k steps on a near miss. Two keeps the worst case at n² over the
+  // capped input (e.g. ^[^@]+@[^@]+$); a third is refused.
+  if (countUnbounded(source) > 2) return "a pattern can have at most two open-ended repetitions (*, +, {n,})";
   // One frame per open group: did it contain a quantifier or an alternation?
   const stack: { risky: boolean }[] = [{ risky: false }];
   let inClass = false;
@@ -107,6 +111,21 @@ export function regexShapeError(source: string): string | null {
     if (isQuant && !(c === "?" && source[i - 1] === "(")) top.risky = true;
   }
   return null;
+}
+
+/** Open-ended quantifiers outside character classes: *, +, and {n,}. */
+function countUnbounded(source: string): number {
+  let n = 0;
+  let inClass = false;
+  for (let i = 0; i < source.length; i++) {
+    const c = source[i];
+    if (c === "\\") { i++; continue; }
+    if (inClass) { if (c === "]") inClass = false; continue; }
+    if (c === "[") { inClass = true; continue; }
+    if (c === "*" || c === "+") n++;
+    else if (c === "{" && /^\{\d+,\}/.test(source.slice(i))) n++;
+  }
+  return n;
 }
 
 export const CONSTRAINT_RULES: Record<string, (value: unknown, param: unknown) => string | null> = {

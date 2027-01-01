@@ -62,8 +62,10 @@ describe("mutate-gate: shared write-gating decisions", () => {
     if (g.kind === "round_trip") expect(g.policy.message).toMatch(/standing access/i);
   });
 
-  it("does not round-trip archive (de-escalation) on a consent pattern", () => {
-    expect(mutateGate("_members", "archive", { id: 1 })).toEqual({ kind: "pass" });
+  it("does not round-trip archive (de-escalation) on a consent pattern, unless archive is irreversible there", () => {
+    expect(mutateGate("_shared", "archive", { id: 1 })).toEqual({ kind: "pass" });
+    expect(mutateGate("_members", "archive", { id: 1 }).kind).toBe("round_trip");
+    expect(mutateGate("_documents", "archive", { id: 1 }).kind).toBe("round_trip");
   });
 
   it("on_expose: gates only when the write exposes content (visibility-aware)", () => {

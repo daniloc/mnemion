@@ -1,5 +1,6 @@
+import { readJsonBody } from "../../core/body";
 import type { RouteHandler } from "../router";
-import { extractBasicPassword, rateLimit, clientIp } from "../router";
+import { extractBasicPassword } from "../router";
 import { handleMarketplaceGit, type MarketplacePlugin } from "../../IO/git";
 import { PRODUCT_NAME, URI_SCHEME } from "../../core/constants";
 
@@ -70,7 +71,7 @@ export const seedMarketplace: RouteHandler = async (ctx) => {
 
 export const marketplaceToken: RouteHandler = async (ctx) => {
   if (ctx.request.method === "POST") {
-    const body = await ctx.request.json().catch(() => ({})) as { name?: string; scope?: string[] };
+    const body = ((await readJsonBody(ctx.request, 65_536)) ?? {}) as { name?: string; scope?: string[] };
     const result = await ctx.hive.mutate("_access_tokens", "create", JSON.stringify({
       label: body.name || "marketplace",
       scope: "marketplace",
@@ -110,7 +111,6 @@ export const marketplaceToken: RouteHandler = async (ctx) => {
 // HiveDO has no marketplace-specific methods.
 
 export const marketplaceGit: RouteHandler = async (ctx) => {
-  const rl = await rateLimit(ctx.env.RL_PUBLIC, `m:${clientIp(ctx)}`); if (rl) return rl;
   const isPublic = ctx.url.pathname.startsWith("/marketplace/public");
   const publicOnly = isPublic || !ctx.env.MNEMION_SECRET;
 

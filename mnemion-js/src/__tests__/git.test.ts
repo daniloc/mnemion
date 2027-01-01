@@ -134,7 +134,7 @@ describe("buildMarketplaceFiles", () => {
     const skillContent = files["plugins/fm-test/skills/do-thing/SKILL.md"];
     expect(skillContent).toContain("---");
     expect(skillContent).toContain("name: do-thing");
-    expect(skillContent).toContain("description: Does the thing");
+    expect(skillContent).toContain('description: "Does the thing"');
     expect(skillContent).toContain('argument-hint: "[target]"');
     expect(skillContent).toContain("Execute the thing on target.");
   });

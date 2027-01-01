@@ -33,9 +33,9 @@ const EXPECTED: Record<string, WriteClass> = {
   _access_tokens: WriteClass.Consent,
   // Open — agent-writable, no consent
   _outputs: WriteClass.Consent, // publishing an output is exposure, gated like every other public surface
-  _inputs: WriteClass.Open,
+  _inputs: WriteClass.Consent, // opening ingress to outsiders is exposure
   _links: WriteClass.Open,
-  _charter: WriteClass.Open,
+  _charter: WriteClass.Consent, // standing guidance for every agent
   _system_tasks: WriteClass.Open,
   _short_term_fragments: WriteClass.Open,
   _maintenance_passes: WriteClass.Open,
@@ -172,10 +172,11 @@ describe("consent round-trip fires per condition", () => {
     expect(consentRoundTripRequired("_access_tokens", "create", { scope: "*" })).toBe(true);
     expect(consentRoundTripRequired("_access_tokens", "create", { scope: "read" })).toBe(true);
     expect(consentRoundTripRequired("_access_tokens", "create", { scope: "write:input" })).toBe(true);
-    // narrow target-bound / inert → benign (the frequent legit flows)
+    // single-use tickets / inert invites → benign (the frequent legit flows)
     expect(consentRoundTripRequired("_access_tokens", "create", { scope: "upload" })).toBe(false);
     expect(consentRoundTripRequired("_access_tokens", "create", { scope: "register" })).toBe(false);
-    expect(consentRoundTripRequired("_access_tokens", "create", { scope: "read:entry:axioms:7" })).toBe(false);
+    // a reusable key to one resource is still portable → round-trip
+    expect(consentRoundTripRequired("_access_tokens", "create", { scope: "read:entry:axioms:7" })).toBe(true);
     // patch is still rejected regardless (Consent class)
     expect(patchRejected("_access_tokens")).toBe(true);
   });

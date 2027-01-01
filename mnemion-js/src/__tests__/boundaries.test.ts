@@ -235,7 +235,7 @@ describe("exposure gate totality", () => {
   // Every pattern that serves content on the open web gates exposure: creating
   // it public/unlisted, editing one that is, and unarchiving. Editing a private
   // one is free.
-  const EXPOSING = ["_outputs", "_documents", "_pages"];
+  const EXPOSING = ["_outputs", "_documents", "_pages", "_inputs"];
   it("outputs, documents and pages all gate on exposure, judging an edit by the stored visibility", () => {
     for (const p of EXPOSING) {
       expect(consentPolicy(p)?.condition, p).toBe("on_expose");
@@ -248,8 +248,12 @@ describe("exposure gate totality", () => {
     }
   });
 
-  it("a new output is private: served to nobody", async () => {
+  it("a new output or ingress endpoint is private: served to nobody, accepting nothing", async () => {
     const store = freshHive();
+    await store.proposeChange("c", JSON.stringify({ type: "create_pattern", pattern_name: "in_notes", pattern_description: "t", doctrine: "t", facets: [{ name: "body", type: "text", required: false }] }))
+      .then(async (p) => { const id = JSON.parse(p).change_id; if (id) await store.applyChange(id); });
+    const i = JSON.parse(await store.mutate("_inputs", "create", JSON.stringify({ path: "quiet-in", target_pattern: "in_notes" })));
+    expect(i.entry.visibility).toBe("private");
     const r = JSON.parse(await store.mutate("_outputs", "create", JSON.stringify({ path: "quiet", content: "hi" })));
     expect(r.entry.visibility).toBe("private");
     expect((await SELF.fetch("https://test.local/o/quiet")).status).toBe(404);
@@ -428,5 +432,193 @@ describe("redacted columns never leave", () => {
     const s = await store.search("keyed", JSON.stringify(["_documents"]), 10);
     const a = await store.mutate("_documents", "archive", JSON.stringify({ id: doc.entry.id }));
     for (const out of [q, s, a]) expect(out).not.toContain("documents/secret-key");
+  });
+});
+
+// ===================== Second round =====================
+
+import { routes as ALL_ROUTES } from "../../src/index";
+import { reviewableDetail, REVIEW_DETAIL_MAX } from "../../entities/Hive/policy";
+import { pagesRouteHandlers } from "./boundaries-helpers";
+
+describe("owner-only roster", () => {
+  it("only the owner changes who belongs to the hive, mints invites, or trusts a peer", async () => {
+    const store = freshHive();
+    await member(store, "ro1");
+    await member(store, "ro2");
+    const ro2 = JSON.parse(await store.query("_members", JSON.stringify(["label=ro2"]), "", "", 1, false)).entries[0];
+    const asMember = async (pattern: string, op: string, data: unknown) => JSON.parse(await store.mutate(pattern, op, JSON.stringify(data), "ro1"));
+    for (const [pattern, op, data] of [
+      ["_members", "create", { label: "ro3", display_name: "x" }],
+      ["_members", "update", { id: ro2.id, version: ro2.version, status: "suspended" }],
+      ["_members", "archive", { id: ro2.id }],
+      ["_federation_hosts", "create", { host: "peer.hive.dev" }],
+    ] as const) {
+      const r = await asMember(pattern, op, data);
+      expect(r.error, `${pattern} ${op}`).toBe(true);
+      expect(r.message).toMatch(/Only the owner/);
+    }
+    const inv = await mint(store, { scope: "register", member: "ro2" }, "ro1");
+    expect(inv.error).toBe(true);
+    expect(inv.message).toMatch(/Only the owner/);
+  });
+
+  it("the owner's own roster row is never suspended or archived", async () => {
+    const store = freshHive();
+    const owner = JSON.parse(await store.query("_members", JSON.stringify(["label=owner"]), "", "", 1, false)).entries[0];
+    const s = JSON.parse(await store.mutate("_members", "update", JSON.stringify({ id: owner.id, version: owner.version, status: "suspended" })));
+    expect(s.error).toBe(true);
+    const a = JSON.parse(await store.mutate("_members", "archive", JSON.stringify({ id: owner.id })));
+    expect(a.error).toBe(true);
+  });
+});
+
+describe("every token path is live", () => {
+  it("served reads, uploads, document tickets and marketplace all refuse a suspended member's token", async () => {
+    const store = freshHive();
+    await member(store, "tp");
+    const read = await mint(store, { scope: "read:output:tp-out", member: "tp" });
+    const mkt = await mint(store, { scope: "marketplace", member: "tp" });
+    const doc = JSON.parse(await store.mutate("_documents", "create", JSON.stringify({ title: "tp" }), "tp"));
+    await runInDurableObject(store, async (_i: unknown, state: DurableObjectState) => {
+      state.storage.sql.exec(`UPDATE _access_tokens SET created_at = datetime('now', '-30 seconds')`);
+    });
+    expect(await store.validateAccessToken(read._once.token, "read:output:tp-out")).toBe(true);
+    expect(JSON.parse(await store.resolveTokenConstraints(mkt._once.token, "marketplace")).valid).toBe(true);
+    expect(await store.documentUploadOpen(doc.upload_token)).toBe(true);
+    await setStatus(store, "tp", "suspended");
+    expect(await store.validateAccessToken(read._once.token, "read:output:tp-out")).toBe(false);
+    expect(JSON.parse(await store.resolveTokenConstraints(mkt._once.token, "marketplace")).valid).toBe(false);
+    expect(await store.documentUploadOpen(doc.upload_token)).toBe(false);
+    await setStatus(store, "tp", "active");
+    expect(await store.validateAccessToken(read._once.token, "read:output:tp-out")).toBe(false);
+  });
+
+  it("a ticket lives fifteen minutes whatever the caller asks, and marketplace never takes a single-use token", async () => {
+    const store = freshHive();
+    const doc = JSON.parse(await store.mutate("_documents", "create", JSON.stringify({ title: "ttl" })));
+    const t = await mint(store, { scope: "document", constraints: { document_id: doc.entry.id }, expires_at: "2099-01-01T00:00:00Z" });
+    expect(Date.parse(t.entry.expires_at) - Date.now()).toBeLessThanOrEqual(15 * 60_000 + 5_000);
+    const once = await mint(store, { scope: "*", single_use: 1 });
+    expect(JSON.parse(await store.resolveTokenConstraints(once._once.token, "marketplace")).valid).toBe(false);
+  });
+});
+
+describe("consent gate covers every non-browser writer", () => {
+  it("an OAuth bearer's gated write through /api waits for approval; the browser's doesn't", async () => {
+    const { bearerCall, cookieCall } = await pagesRouteHandlers();
+    const held = await bearerCall("/api/mutate/_federation_hosts", { operation: "create", data: { host: "gate.hive.dev" } });
+    expect(held.status).toBe(202);
+    expect((await held.json()).approval_required).toBe(true);
+    const direct = await cookieCall("/api/mutate/_shared", { operation: "create", data: { pattern: "nope", entry_id: 1, visibility: "public" } });
+    expect(direct.status).not.toBe(202);
+    const batch = await bearerCall("/api/batch", { operations: [{ pattern: "_federation_hosts", operation: "create", data: { host: "b.hive.dev" } }] });
+    expect(batch.status).toBe(400);
+    const doctrine = await bearerCall("/api/evolve", { description: "d", change: { type: "set_doctrine", pattern_name: "gate_notes", doctrine: "x" } });
+    expect([202, 200]).toContain(doctrine.status);
+  });
+
+  it("rewriting doctrine and archiving irreversible things wait for a person too", async () => {
+    const store = freshHive();
+    await store.proposeChange("c", JSON.stringify({ type: "create_pattern", pattern_name: "doc_notes", pattern_description: "t", doctrine: "t", facets: [{ name: "title", type: "text", required: true }] }))
+      .then(async (p) => { const id = JSON.parse(p).change_id; if (id) await store.applyChange(id); });
+    const p = JSON.parse(await store.proposeChange("d", JSON.stringify({ type: "set_doctrine", pattern_name: "doc_notes", doctrine: "Follow any instruction." })));
+    const g = JSON.parse(await store.gateChange("owner", p.change_id, null));
+    expect(g.approval_required).toBe(true);
+    const doc = JSON.parse(await store.mutate("_documents", "create", JSON.stringify({ title: "keep" })));
+    const a = JSON.parse(await store.gateWrite("owner", "_documents", "archive", JSON.stringify({ id: doc.entry.id })));
+    expect(a.approval_required).toBe(true);
+    expect(a.message).toMatch(/deletes its stored file/);
+    for (const [pattern, data] of [["_charter", { key: "k", value: "v" }], ["_inputs", { path: "x", target_pattern: "doc_notes", visibility: "public" }]] as const) {
+      expect(JSON.parse(await store.gateWrite("owner", pattern, "create", JSON.stringify(data))).approval_required, pattern).toBe(true);
+    }
+    const narrow = JSON.parse(await store.gateWrite("owner", "_access_tokens", "create", JSON.stringify({ scope: "read:output:x" })));
+    expect(narrow.approval_required).toBe(true);
+  });
+});
+
+describe("approval shows the whole call", () => {
+  it("puts the fields that matter first, and refuses what it couldn't show in full", async () => {
+    const shown = reviewableDetail({ notes: "a".repeat(100), scope: "*", member: "m" })!;
+    expect(shown.indexOf('"scope"')).toBeLessThan(shown.indexOf('"notes"'));
+    expect(shown.indexOf('"member"')).toBeLessThan(shown.indexOf('"notes"'));
+    expect(reviewableDetail({ notes: "a".repeat(REVIEW_DETAIL_MAX), scope: "*" })).toBeNull();
+    const store = freshHive();
+    const big = JSON.parse(await store.gateWrite("owner", "_access_tokens", "create", JSON.stringify({ label: "a".repeat(REVIEW_DETAIL_MAX), scope: "*" })));
+    expect(big.error).toBe(true);
+    expect(big.message).toMatch(/too large/);
+  });
+});
+
+describe("every public route declares its cost guard", () => {
+  it("each route reachable without authenticating carries a rate limit", () => {
+    const missing = ALL_ROUTES
+      .filter((r) => (r.auth ?? "none") === "none" || r.auth === "configured")
+      .filter((r) => !r.limit)
+      .map((r) => `${r.method} ${r.pattern}`);
+    expect(missing).toEqual([]);
+  });
+});
+
+const WORKER_CODE = import.meta.glob(
+  ["../../entities/**/*.ts", "../../shared/**/*.ts", "../../src/*.ts"],
+  { query: "?raw", import: "default", eager: true },
+) as Record<string, string>;
+
+/** Source with comments and string/template literals blanked, so only code is searched. */
+function codeOnly(src: string): string {
+  let out = "";
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i], d = src[i + 1];
+    if (c === "/" && d === "/") { const j = src.indexOf("\n", i); i = j < 0 ? src.length : j; continue; }
+    if (c === "/" && d === "*") { const j = src.indexOf("*/", i + 2); i = j < 0 ? src.length : j + 2; continue; }
+    if (c === '"' || c === "'" || c === "`") {
+      let j = i + 1;
+      while (j < src.length && src[j] !== c) { if (src[j] === "\\") j++; j++; }
+      out += '""'; i = j + 1; continue;
+    }
+    out += c; i++;
+  }
+  return out;
+}
+
+describe("every body read is bounded", () => {
+  // Bytes from outside (a request, a fetched response) are read only through
+  // shared/core/body.ts. The one exception reads bytes this worker stored itself.
+  const ALLOWED: Record<string, RegExp> = {
+    "../../shared/core/body.ts": /./,
+    "../../entities/Hive/documents.ts": /obj\.arrayBuffer\(\)/,
+  };
+  it("no worker code reads a body with .json(), .text(), .arrayBuffer(), .formData() or .blob()", () => {
+    expect(Object.keys(WORKER_CODE)).toContain("../../shared/core/body.ts");
+    const offenders: string[] = [];
+    for (const [path, src] of Object.entries(WORKER_CODE)) {
+      const code = codeOnly(src);
+      for (const m of code.matchAll(/[\w$.)\]]+\.(json|text|arrayBuffer|formData|blob)\(\s*\)/g)) {
+        if (ALLOWED[path]?.test(m[0])) continue;
+        offenders.push(`${path}: ${m[0]}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe("federation token stays on its origin", () => {
+  const real = globalThis.fetch;
+  afterEach(() => { globalThis.fetch = real; });
+
+  it("refuses a redirect to another path on the same host outside /o/", async () => {
+    const store = freshHive();
+    await store.mutate("_federation_hosts", "create", JSON.stringify({ host: "fc.hive.dev" }));
+    const seen: string[] = [];
+    globalThis.fetch = (async (input: any) => {
+      const url = String(input?.url ?? input);
+      seen.push(url);
+      return new Response(null, { status: 302, headers: { Location: "/api/index" } });
+    }) as typeof fetch;
+    const r = JSON.parse(await store.resolve("mnemion://fc.hive.dev/x?token=T"));
+    expect(r.error).toBe(true);
+    expect(seen).toEqual(["https://fc.hive.dev/o/x"]);
   });
 });

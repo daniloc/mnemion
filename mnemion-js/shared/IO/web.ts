@@ -189,7 +189,8 @@ function blueskyPost(rawUrl: string): { atUri: string; authority: string; rkey: 
   if (url.hostname !== "bsky.app") return null;
   const m = url.pathname.match(BSKY_APP_POST_PATH);
   if (!m) return null;
-  const authority = decodeURIComponent(m[1]);
+  let authority: string;
+  try { authority = decodeURIComponent(m[1]); } catch { return null; }
   return { atUri: `at://${authority}/app.bsky.feed.post/${m[2]}`, authority, rkey: m[2], depth };
 }
 

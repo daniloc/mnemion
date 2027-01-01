@@ -1,4 +1,4 @@
-import { type RouteHandler, type RouteContext, denyUnlessBearerScope, rateLimit, clientIp } from "../router";
+import { type RouteHandler, type RouteContext, denyUnlessBearerScope } from "../router";
 import { zipSync, strToU8 } from "fflate";
 import { extractionPlan, decodeText, capText } from "../../IO/extract";
 import { logWarn } from "../../core/log";
@@ -14,7 +14,6 @@ export { readLimitedBody };
 // === Shared entries: GET /o/entry/:pattern/:id ===
 
 export const serveSharedEntry: RouteHandler = async (ctx) => {
-  const rl = await rateLimit(ctx.env.RL_PUBLIC, `o:${clientIp(ctx)}`); if (rl) return rl;
   const raw = await ctx.hive.getSharedEntry(ctx.params.pattern, Number(ctx.params.id));
   const result = JSON.parse(raw);
 
@@ -155,7 +154,6 @@ export function inertHeaders(
 }
 
 export const serveOutput: RouteHandler = async (ctx) => {
-  const rl = await rateLimit(ctx.env.RL_PUBLIC, `o:${clientIp(ctx)}`); if (rl) return rl;
   const raw = await ctx.hive.resolveOutput(ctx.params.path);
   const result = JSON.parse(raw);
 
@@ -222,12 +220,12 @@ export const servePageOgPng: RouteHandler = async (ctx) => {
     const inert = inertHeaders("image/png");
     return new Response(png, { headers: { ...inert.headers, "Content-Type": inert.contentType, "Cache-Control": "public, max-age=300" } });
   } catch (e: any) {
-    return new Response(`render error: ${e?.message ?? e}`, { status: 500 });
+    logWarn("pages.og_png_failed", { path: ctx.params.path }, e);
+    return new Response("Could not render this card", { status: 500 });
   }
 };
 
 export const servePublication: RouteHandler = async (ctx) => {
-  const rl = await rateLimit(ctx.env.RL_PUBLIC, `p:${clientIp(ctx)}`); if (rl) return rl;
   const raw = await ctx.hive.resolvePublication(ctx.params.path);
   const result = JSON.parse(raw);
 
@@ -272,7 +270,6 @@ export const servePublication: RouteHandler = async (ctx) => {
 // === Ingress: POST /i/:path — create entries via _inputs ===
 
 export const receiveInput: RouteHandler = async (ctx) => {
-  const limited = await rateLimit(ctx.env.RL_INGRESS, `i:${ctx.params.path}`); if (limited) return limited;
   const visRaw = await ctx.hive.getInputVisibility(ctx.params.path);
   const vis = JSON.parse(visRaw);
 
@@ -320,7 +317,6 @@ export const receiveInput: RouteHandler = async (ctx) => {
 // === Upload: POST /upload/:token — capability URL ===
 
 export const upload: RouteHandler = async (ctx) => {
-  const rl = await rateLimit(ctx.env.RL_INGRESS, `upload:${clientIp(ctx)}`); if (rl) return rl;
   const bytes = await readLimitedBody(ctx.request, MAX_TEXT_BODY);
   if (!bytes) return Response.json({ error: true, message: "Body too large: exceeds the 4MB limit for this endpoint." }, { status: 413 });
   const content = new TextDecoder().decode(bytes);
@@ -339,7 +335,6 @@ export const uploadDocument: RouteHandler = async (ctx) => {
       { status: 503 }
     );
   }
-  const rl = await rateLimit(ctx.env.RL_INGRESS, `f:${clientIp(ctx)}`); if (rl) return rl;
   // Check the ticket before reading or storing anything: a request without a
   // live upload ticket costs no buffering and no storage write.
   if (!(await ctx.hive.documentUploadOpen(ctx.params.token))) {

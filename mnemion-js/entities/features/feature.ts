@@ -62,6 +62,9 @@ export interface FeatureRoute {
   /** Auth gate name (matches the `Auth` enum). Omit → NONE. */
   auth?: string;
   where?: Record<string, RegExp>;
+  /** Cost guard per client IP ("public" reads / "ingress" writes). Required for
+   *  a route reachable without authenticating (route-limit totality). */
+  limit?: "public" | "ingress";
   /** Handler signature matches the router's RouteContext handler. */
   handler: (ctx: any) => Promise<Response> | Response;
   /** Path prefix the worker owns for this route (feeds BACKEND_PREFIXES so an

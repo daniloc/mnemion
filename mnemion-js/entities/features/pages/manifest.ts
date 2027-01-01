@@ -13,6 +13,7 @@
 
 import type { Feature } from "../feature";
 import { servePage, servePageOg, servePageOgPng } from "../../../shared/Routing/routes/io";
+import { cached } from "../../../shared/Routing/router";
 import { patterns as pagesPatterns } from "./schema";
 import { onWrite as pagesOnWrite } from "./hooks";
 
@@ -36,9 +37,9 @@ export const pages: Feature = {
   // segment can't span a slash) but declaration order is preserved for clarity.
   // /page/ backendPrefix keeps an unmatched GET off the SPA shell.
   routes: [
-    { method: "GET", pattern: "/page/:path/og.svg", handler: servePageOg,    backendPrefix: "/page/" },
-    { method: "GET", pattern: "/page/:path/og.png", handler: servePageOgPng },
-    { method: "GET", pattern: "/page/:path",        handler: servePage },
+    { method: "GET", pattern: "/page/:path/og.svg", limit: "public", handler: cached(servePageOg),    backendPrefix: "/page/" },
+    { method: "GET", pattern: "/page/:path/og.png", limit: "public", handler: cached(servePageOgPng) },
+    { method: "GET", pattern: "/page/:path",        limit: "public", handler: cached(servePage) },
   ],
   effects: {
     _pages: {

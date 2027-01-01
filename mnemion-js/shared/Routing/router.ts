@@ -53,6 +53,11 @@ export interface RouteContext {
   /** When the credential behind `actor` was issued (unix seconds); 0 for
    *  unauthenticated routes and dev auto-approve. */
   issuedAt: number;
+  /** How the request proved who it is. "cookie" is a person in this site's own
+   *  pages; "bearer" is an OAuth client (a native app, or anything else a person
+   *  signed in), whose consent-gated writes wait for a person's approval like an
+   *  MCP agent's; "dev" is explicit local dev auto-approve; "none" is public. */
+  via: "cookie" | "bearer" | "dev" | "none";
 }
 
 export type RouteHandler = (ctx: RouteContext) => Promise<Response>;
@@ -62,8 +67,15 @@ export interface Route {
   pattern: string;
   auth?: Auth;
   where?: Record<string, RegExp>;
+  /** The cost guard this route runs under, per client IP: "public" for reads
+   *  anyone can make, "ingress" for writes anyone can send. Every route a client
+   *  can reach without authenticating declares one (the route-limit totality
+   *  test holds every such route to it). */
+  limit?: RouteLimit;
   handler: RouteHandler;
 }
+
+export type RouteLimit = "public" | "ingress";
 
 // === Helpers ===
 
@@ -235,7 +247,8 @@ export async function createSessionCookie(secret: string, host: string, kv: KVNa
   // Payload carries the authenticated member so browser-UI writes are attributed.
   const payload = `${ts}.${sid}.${epoch}.${b64urlEncode(actor)}`;
   const sig = await hmacSign(secret, `session:${payload}`);
-  const secure = !host.includes("localhost");
+  const hostname = host.split(":")[0].toLowerCase();
+  const secure = !(hostname === "localhost" || hostname === "127.0.0.1" || hostname.endsWith(".localhost"));
   return `${SESSION_COOKIE}=${payload}.${sig}; HttpOnly; ${secure ? "Secure; " : ""}SameSite=Lax; Path=/; Max-Age=${SESSION_MAX_AGE}`;
 }
 
@@ -248,7 +261,7 @@ export async function createSessionCookie(secret: string, host: string, kv: KVNa
 async function validateSession(request: Request, secret: string, kv: KVNamespace): Promise<Principal | null> {
   const cookie = request.headers.get("Cookie");
   if (!cookie) return null;
-  const match = cookie.match(new RegExp(`${SESSION_COOKIE}=([^;]+)`));
+  const match = cookie.match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([^;]+)`));
   if (!match) return null;
   const parts = match[1].split(".");
   let ts: string, sid: string, epoch: string, sig: string, signed: string, actorB64: string | null;
@@ -480,6 +493,14 @@ export function createRouter(routes: Route[]) {
         if (failed) continue;
       }
 
+      // The route's declared cost guard, before any work.
+      if (route.limit) {
+        const limiter = route.limit === "ingress" ? env.RL_INGRESS : env.RL_PUBLIC;
+        const ip = request.headers.get("cf-connecting-ip") || "unknown";
+        const limited = await rateLimit(limiter, `${route.limit}:${route.pattern}:${ip}`);
+        if (limited) return limited;
+      }
+
       // Per-route error boundary (defense-in-depth beneath handle()'s catch):
       // a throw from any matched handler is logged with route attribution and
       // answered with a generic 500 — internals logged, never leaked. The matched
@@ -487,7 +508,8 @@ export function createRouter(routes: Route[]) {
       // omitted (it can carry tokens). Since this returns the 500 itself, the
       // outer handle() catch only fires for throws OUTSIDE routing.
       try {
-        return await route.handler({ request, url, env, params, hive, actor, issuedAt: principal?.issuedAt ?? 0 });
+        const via: RouteContext["via"] = bearer ? "bearer" : principal ? "cookie" : auth === Auth.SESSION ? "dev" : "none";
+        return await route.handler({ request, url, env, params, hive, actor, issuedAt: principal?.issuedAt ?? 0, via });
       } catch (err) {
         logError("route.handler_threw", err, {
           method: request.method,

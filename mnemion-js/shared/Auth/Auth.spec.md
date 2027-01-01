@@ -60,3 +60,16 @@ Credential primitives — multi-member passkeys and scoped access/register token
   checklist: commit-ordered-effects dismissed: rendering a page has no commit
   checklist: circuit-breaker-policy dismissed: no remote service is called to render a page
   checklist: declared-target-coverage declared as worker pages refuse framing and foreign script
+- every token path is live: Every path that accepts an access token applies credential liveness, because they all look the token up through one function.
+  over: served read tokens, marketplace tokens and document upload tickets before suspension, after it and after re-activation; ticket expiry; single-use tokens at the marketplace
+  via: every token path is live
+  because: A liveness rule applied path by path is one more place to forget; applied in the lookup, no path can.
+  crossing: served-untrusted -> owner-trusted
+  entrances: serve output, serve publication, serve shared entry, receive input, upload, marketplace git
+  kinds: credential
+  checklist: capability-authorization dismissed: scope checks are separate; this rule decides whether a token works at all
+  checklist: revalidated-permission declared as every token path is live
+  checklist: message-authenticity dismissed: tokens are bearer digests, not signed messages
+  checklist: encrypted-storage dismissed: tokens are stored as digests under born-hashed secrets
+  checklist: key-rotation-compatibility dismissed: a token that ends is replaced by a new mint
+  checklist: separation-of-duties dismissed: roles are not involved
