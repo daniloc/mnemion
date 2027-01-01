@@ -23,6 +23,7 @@ import { quoteIdent } from "../../shared/core/sql";
 import { logError } from "../../shared/core/log";
 import { validateFieldValue, compareValues } from "./constraints";
 import { evaluateCompletion, type CompletionSpec } from "./completion";
+import { computedNames, withComputed } from "./computed";
 import {
   KERNEL_COLUMN_SET,
   CALLER_EXCLUDED_ON_CREATE,
@@ -418,14 +419,24 @@ export function query(
 
   let sql = `SELECT`;
 
+  // Computed facets (computed.ts) are derived after the SELECT, on trusted reads
+  // only — a rollup reads `_links`, which a served read may not touch.
+  const computed = ctx.trusted ? computedNames(ctx.db, patternName) : [];
+  let projection: string[] | null = null;
   if (facets) {
     const requested = facets.split(",").map((f) => f.trim()).filter((f) => f.length > 0);
     for (const f of requested) {
-      if (!isValidColumn(ctx, patternName, f))
+      if (!isValidColumn(ctx, patternName, f) && !computed.includes(f))
         return errorJson(`Unknown facet "${f}" on "${patternName}".${suggestFacet(f, patternName, ctx)}`);
     }
     if (!requested.includes("id")) requested.unshift("id");
-    sql += ` ${requested.map((f) => quoteIdent(f)).join(", ")}`;
+    if (requested.some((f) => computed.includes(f))) {
+      // A computed facet needs the row's id and whatever its formula reads.
+      projection = requested;
+      sql += ` *`;
+    } else {
+      sql += ` ${requested.map((f) => quoteIdent(f)).join(", ")}`;
+    }
   } else {
     sql += ` *`;
   }
@@ -448,6 +459,8 @@ export function query(
   if (sortField) {
     const desc = sortField.startsWith("-");
     const col = desc ? sortField.slice(1) : sortField;
+    if (computed.includes(col))
+      return errorJson(`"${col}" is a computed facet, derived after the read, so the query can't sort by it. Sort by a stored facet, or read the rows and sort them yourself.`);
     if (!isValidColumn(ctx, patternName, col))
       return errorJson(`Cannot sort by unknown facet "${col}" on "${patternName}".${suggestFacet(col, patternName, ctx)}`);
     sql += ` ORDER BY ${quoteIdent(col)} ${desc ? "DESC" : "ASC"}`;
@@ -457,7 +470,9 @@ export function query(
   sql += ` LIMIT ${clampedLimit}`;
 
   try {
-    const rows = ctx.db.exec(sql, ...bindings).toArray();
+    let rows = ctx.db.exec(sql, ...bindings).toArray() as Record<string, unknown>[];
+    if (computed.length) rows = withComputed(ctx.db, patternName, rows);
+    if (projection) rows = rows.map((r) => Object.fromEntries(projection!.map((f) => [f, r[f]])));
     return JSON.stringify({ pattern: patternName, entries: rows, count: rows.length }, null, 2);
   } catch (err: any) {
     // See the count branch: generic message + log, never the raw SQLite error,

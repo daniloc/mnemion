@@ -62,7 +62,8 @@ export const VIEW_PALETTE = {
     config: {
       columns: { role: "facets", help: "facets to show as columns, in order (default: all facets)" },
       title: { role: "facet", help: "facet for the first (label) column" },
-      sort: { role: "facet", help: "facet to sort rows by" },
+      sort: { role: "facet", help: "facet to sort rows by (prefix - for descending); readers can re-sort by clicking a column header" },
+      totals: { role: "facets", help: "numeric facets (stored or computed) to total in a footer row — stored facets are summed across every entry, not just the rows shown" },
     },
   },
   list: {

@@ -37,6 +37,7 @@ import httpIoRaw from "../../src/system-docs/http-io.md";
 import capabilitiesRaw from "../../src/system-docs/capabilities.md";
 import memoryMaintenanceRaw from "../../src/system-docs/memory-maintenance.md";
 import reviewsRaw from "../../src/system-docs/reviews.md";
+import budgetsRaw from "../../src/system-docs/budgets.md";
 
 // === System doc parsing ===
 
@@ -69,7 +70,7 @@ function generateToolsDoc(): string {
 const SYSTEM_DOCS_SEED = [
   schemaEvolutionRaw, skillsRaw, conventionsRaw,
   indexGuideRaw, remoteAccessRaw, httpIoRaw, capabilitiesRaw,
-  memoryMaintenanceRaw, reviewsRaw,
+  memoryMaintenanceRaw, reviewsRaw, budgetsRaw,
 ].map(parseDocFile);
 
 // === Kernel table declarations ===
@@ -1011,6 +1012,17 @@ export function initializeSchema(db: any, env?: { MNEMION_SECRET?: string; DEV_S
     const objCols3 = db.exec(`PRAGMA table_info("_objects")`).toArray() as any[];
     if (!objCols3.some((c: any) => c.name === "memory_policy")) {
       db.exec(`ALTER TABLE "_objects" ADD COLUMN "memory_policy" TEXT`);
+    }
+  } catch {}
+
+  // --- v21: add computed column to _objects (read-time derived facets) ---
+  //
+  // A JSON list of rollups and formulas (computed.ts), set via set_computed.
+  // Derived at read time, never stored per entry.
+  try {
+    const objCols21 = db.exec(`PRAGMA table_info("_objects")`).toArray() as any[];
+    if (!objCols21.some((c: any) => c.name === "computed")) {
+      db.exec(`ALTER TABLE "_objects" ADD COLUMN "computed" TEXT`);
     }
   } catch {}
 

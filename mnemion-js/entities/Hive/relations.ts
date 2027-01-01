@@ -858,6 +858,95 @@ export function relationsFor(db: DB, pattern: string): { as_source: string[]; as
   };
 }
 
+// === Rollups (computed facets read across a relation) ===
+
+/** A stored relation named from one pattern's side, as `resolve` names it: its
+ *  name when the pattern is the source ("out"), its inverse when the target
+ *  ("in"). The canonical name is also accepted from the target side when the
+ *  pattern can't be a source, so an agent needn't know which end is which. */
+export interface ReaderRelation { name: string; label: string; direction: "out" | "in"; /** The far end's patterns. */ far: string[] }
+
+export function readerRelation(db: DB, pattern: string, name: string): ReaderRelation | string {
+  const rels = stored(activeRelations(db));
+  const inward = rels.find((r) => r.inverse === name && admits(r.target, pattern, "target"));
+  if (inward) return { name, label: inward.name, direction: "in", far: inward.source };
+  const outward = rels.find((r) => r.name === name && admits(r.source, pattern, "source"));
+  if (outward) return { name, label: outward.name, direction: "out", far: outward.target };
+  const canonicalIn = rels.find((r) => r.name === name && admits(r.target, pattern, "target"));
+  if (canonicalIn) return { name, label: canonicalIn.name, direction: "in", far: canonicalIn.source };
+  if (activeRelations(db).some((r) => r.derived && (r.name === name || r.inverse === name)))
+    return `"${name}" is a derived relation; a rollup reads a stored relation.`;
+  const usable = rels.flatMap((r) => [
+    ...(admits(r.source, pattern, "source") ? [r.name] : []),
+    ...(admits(r.target, pattern, "target") ? [r.inverse] : []),
+  ]);
+  return `No stored relation "${name}" touches "${pattern}". Usable from "${pattern}": ${usable.join(", ") || "(none — declare one with declare_relation)"}.`;
+}
+
+/** One entry's rollup over the entries linked to it: the parts every aggregate
+ *  function is derived from. `count` counts linked entries (or, with a facet,
+ *  those holding a value). */
+export interface RollupParts { sum: number; count: number; min: number | null; max: number | null }
+
+/** The rollup parts for `ids` of `pattern`: active links of the relation to
+ *  ACTIVE entries of active patterns (a dormant link never counts), the far
+ *  entries' `facet` combined per near entry. Far patterns lacking the facet
+ *  contribute nothing. */
+export function rollupAcross(db: DB, pattern: string, ids: number[], rr: ReaderRelation, facet: string | null): Map<number, RollupParts> {
+  const out = new Map<number, RollupParts>();
+  if (!ids.length) return out;
+  const [near, far] = rr.direction === "in" ? ["target", "source"] : ["source", "target"];
+  let farPatterns: string[];
+  try {
+    farPatterns = (db.exec(
+      `SELECT DISTINCT l.${far}_pattern AS p FROM "_links" l JOIN _objects o ON o.name = l.${far}_pattern AND o.archived_at IS NULL
+        WHERE l.label = ? AND l.${near}_pattern = ? AND l.archived_at IS NULL`,
+      rr.label, pattern,
+    ).toArray() as any[]).map((r) => r.p as string);
+  } catch { return out; }
+  const marks = ids.map(() => "?").join(",");
+  for (const fp of farPatterns) {
+    if (facet && db.exec(`SELECT 1 FROM _fields WHERE object_name = ? AND name = ?`, fp, facet).toArray().length === 0) continue;
+    const col = facet ? `f.${quoteIdent(facet)}` : "f.id";
+    const rows = db.exec(
+      `SELECT l.${near}_id AS k, COUNT(${col}) AS n, TOTAL(${col}) AS s, MIN(${col}) AS lo, MAX(${col}) AS hi
+         FROM "_links" l JOIN ${quoteIdent(fp)} f ON f.id = l.${far}_id AND f.archived_at IS NULL
+        WHERE l.label = ? AND l.${near}_pattern = ? AND l.${far}_pattern = ? AND l.archived_at IS NULL AND l.${near}_id IN (${marks})
+        GROUP BY l.${near}_id`,
+      rr.label, pattern, fp, ...ids,
+    ).toArray() as any[];
+    for (const r of rows) {
+      const k = Number(r.k);
+      const cur = out.get(k) ?? { sum: 0, count: 0, min: null, max: null };
+      const lo = r.lo == null ? null : Number(r.lo), hi = r.hi == null ? null : Number(r.hi);
+      cur.sum += Number(r.s) || 0;
+      cur.count += Number(r.n) || 0;
+      if (lo != null && (cur.min == null || lo < cur.min)) cur.min = lo;
+      if (hi != null && (cur.max == null || hi > cur.max)) cur.max = hi;
+      out.set(k, cur);
+    }
+  }
+  return out;
+}
+
+/** Computed facets on any pattern whose rollups read `relation` (canonical name
+ *  or inverse). A relation can't be retired while one does. */
+function rollupsReading(db: DB, rel: Relation): string[] {
+  let rows: any[] = [];
+  try { rows = db.exec(`SELECT name, computed FROM _objects WHERE archived_at IS NULL AND computed IS NOT NULL`).toArray() as any[]; } catch { return []; }
+  const hits: string[] = [];
+  for (const o of rows) {
+    let defs: unknown;
+    try { defs = JSON.parse(o.computed); } catch { continue; }
+    if (!Array.isArray(defs)) continue;
+    for (const d of defs as any[]) {
+      const n = d?.rollup?.relation;
+      if (n === rel.name || n === rel.inverse) hits.push(`${o.name}.${d.name}`);
+    }
+  }
+  return hits;
+}
+
 // === Boot: kernel seed, label rewrite, integrity sweep, legacy declarations ===
 
 /** Seed the kernel defaults (idempotent) and refresh their code-owned semantics. */
@@ -1515,6 +1604,8 @@ export function validateRetire(ctx: RelationsContext, change: any): string | nul
   if (current.kernel) return `"${current.name}" is a kernel default and cannot be retired.`;
   const chains = rels.filter((r) => r.chain?.includes(current.name)).map((r) => r.name);
   if (chains.length) return `"${current.name}" is a step of the derived relation(s) ${chains.join(", ")} — retire ${chains.length > 1 ? "those chains" : "that chain"} first.`;
+  const rollups = rollupsReading(ctx.db, current);
+  if (rollups.length) return `"${current.name}" is read by the computed facet(s) ${rollups.join(", ")} — change them with set_computed first.`;
   return null;
 }
 

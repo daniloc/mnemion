@@ -11,6 +11,7 @@ interface Pattern {
   name: string;
   description: string;
   facets: Facet[];
+  computed?: { name: string }[];
   entry_count: number;
   latest_activity?: string | null;
 }
@@ -32,6 +33,31 @@ function relativeTime(val: unknown): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
+function withComputedFacets(p: Pattern): Pattern {
+  if (!p.computed?.length) return p;
+  return { ...p, facets: [...p.facets, ...p.computed.map((c) => ({ name: c.name, type: 'number', computed: true }))] };
+}
+
+/** Loaded patterns whose entries carry computed facets. */
+function derivedPatterns(ps: Pattern[]): Set<string> {
+  return new Set(ps.filter((p) => p.computed?.length && store.has(p.name)).map((p) => p.name));
+}
+
+// A rollup moves when anything it reads changes — an expense, its link, the
+// budget line itself — so a loaded derived pattern refetches on any data change
+// (debounced: a batch of writes is one refetch). They're small: budget lines.
+let derivedTimer: ReturnType<typeof setTimeout> | undefined;
+function refreshDerived(derived: Set<string>, changed: string[]) {
+  if (!derived.size || !changed.length) return;
+  clearTimeout(derivedTimer);
+  derivedTimer = setTimeout(() => {
+    for (const name of derived) {
+      fetch(`/api/query/${encodeURIComponent(name)}`).then((r) => r.json())
+        .then((d) => store.load(name, d.entries || [])).catch(() => { /* keep what's shown */ });
+    }
+  }, 150);
+}
+
 export default function App() {
   const [patterns, setPatterns] = useState<Pattern[]>([]);
   const [charter, setCharter] = useState<Record<string, string>>({});
@@ -48,6 +74,7 @@ export default function App() {
   const [relations, setRelations] = useState<RelationItem[]>([]); // the registry (index `relations`)
   const [creating, setCreating] = useState(false); // the new-entry form for the open pattern
 
+  const patternsRef = useRef<Pattern[]>([]);
   const selRef = useRef<Pattern | null>(null);
   selRef.current = selected;
 
@@ -96,13 +123,17 @@ export default function App() {
       const res = await fetch('/api/index');
       if (res.redirected || res.status === 401) { location.href = '/login'; return []; }
       const idx = await res.json();
-      setPatterns(idx.patterns || []);
+      // Computed facets (rollups + formulas) join the facet list as read-only
+      // numbers, so every view can show them like any other column.
+      const ps: Pattern[] = (idx.patterns || []).map(withComputedFacets);
+      setPatterns(ps);
+      patternsRef.current = ps;
       setCharter(idx.charter || {});
       setGuidance(idx.guidance || '');
       setViews(idx.views || []);
       setPages(idx.pages || []);
       setRelations(idx.relations || []);
-      return idx.patterns || [];
+      return ps;
     }
 
     function connect() {
@@ -132,7 +163,11 @@ export default function App() {
             return;
           }
           // Surgical: patch exactly the changed entry in the store → only its card redraws.
-          if (msg.delta && store.has(msg.delta.pattern)) store.applyDelta(msg.delta);
+          // A pattern with computed facets is refetched instead (below): the delta
+          // carries stored facets only, and any write can move a rollup.
+          const derived = derivedPatterns(patternsRef.current);
+          if (msg.delta && store.has(msg.delta.pattern) && !derived.has(msg.delta.pattern)) store.applyDelta(msg.delta);
+          refreshDerived(derived, changed);
           // Keep sidebar counts/recency fresh (cheap); refetch entries only if we
           // can't patch (coarse change to the open pattern, e.g. a batch).
           loadIndex();

@@ -26,6 +26,7 @@
 import { isKernelPattern, isValidWriteTarget } from "./policy";
 import { validateViewSpec, DEFAULT_VIEW_TYPE } from "../../shared/core/view-palette";
 import { checkLinkWrite, revalidateLink, parseEntryRef, type RelationsContext } from "./relations";
+import { computedNames } from "./computed";
 import { FEATURES } from "../features";
 import { composeOnCreate, composeOnWrite, composeImmutable } from "../features/compose";
 
@@ -459,7 +460,9 @@ const CORE_ON_WRITE: Record<string, WriteHook> = {
     if (target && !ctx.patternExists(target)) {
       return { error: true, message: `View targets pattern "${target}", which does not exist.` };
     }
-    const hasFacet = target ? (name: string) => ctx.facetMeta(target, name) != null : null;
+    // A view may name a computed facet (a table column, a total) as well as a stored one.
+    const derived = target && ctx.relations?.db ? computedNames(ctx.relations.db, target) : [];
+    const hasFacet = target ? (name: string) => ctx.facetMeta(target, name) != null || derived.includes(name) : null;
 
     const viewType = isCreate
       ? ((data.view_type as string) ?? DEFAULT_VIEW_TYPE)

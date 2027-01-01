@@ -133,6 +133,10 @@ All read-time-derived, owner-ratified, never auto-deleting:
 - **Maintenance passes**: `_maintenance_passes` kernel pattern. Days-since derived from the latest row; interval from charter key `maintenance_interval_days` (default 14). Overdue status injected into MCP init instructions (session.ts) AND the prime response (web clients never see init instructions).
 - Agent protocol lives in `src/system-docs/memory-maintenance.md`.
 
+### Computed facets
+
+`entities/Hive/computed.ts`. A pattern declares read-time derived facets with the `set_computed` change type (JSON list on `_objects.computed`, schema v21): a **rollup** (`{name, rollup: {relation, fn: sum|count|avg|min|max, facet?}}`, the relation named from this pattern's side, its links read by `readerRelation`/`rollupAcross` in relations.ts) or a **formula** (`{name, formula: "planned - spent"}`, + - * / and parentheses over numeric facets and earlier computed facets). Derived on trusted `query` rows (projectable, not sortable/filterable) and `getEntry`; never on served reads; never stored. Surfaced in the index and schema; the web app shows them as read-only columns and refetches a loaded pattern that has them on any change. `drop_facet`, `retire_relation` and `add_facet` refuse what would strand one. Table views take `totals` (a footer row; stored facets summed server-side across every entry). Agent recipe: `src/system-docs/budgets.md`. Invariant: `computed facets derive, never store` (Hive.spec.md).
+
 ### Relations
 
 Link labels are declared relations — schema, like patterns and facets. Design and the Phase 1/Phase 2 interfaces: `project-docs/relations.md`. One home: `entities/Hive/relations.ts` (the only worker file that compares a label to a relation name or filters `_links` on a label).

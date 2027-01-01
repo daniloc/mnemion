@@ -23,6 +23,7 @@ import { coerceFacetValue } from "./facet-values";
 import * as rel from "./relations";
 import { facetReferences, nonNullValues } from "./facet-references";
 import { KERNEL_COLUMN_SET } from "./kernel-columns";
+import { validateComputed } from "./computed";
 
 // === Types ===
 
@@ -310,6 +311,8 @@ const CHANGE_TYPES: Record<string, ChangeType> = {
       for (const a of change.facets) {
         if (a.required && a.default_value == null)
           return `Facet "${a.name}": a required facet added to an existing pattern must provide a default_value (existing entries need a value for the new column).`;
+        if (pat.computed?.some((c) => c.name === a.name))
+          return `Facet "${a.name}" is already a computed facet of "${change.pattern_name}" — pick another name, or drop the computed facet with set_computed first.`;
       }
       return validateFacets(change.facets, ctx, pat.facets);
     },
@@ -509,6 +512,33 @@ const CHANGE_TYPES: Record<string, ChangeType> = {
       db.exec(
         "UPDATE _objects SET memory_policy = ? WHERE name = ?",
         change.policy ? JSON.stringify(change.policy) : null, change.pattern_name
+      );
+    },
+  },
+
+  set_computed: {
+    validate(change, ctx, preview) {
+      if (!change.pattern_name) return "pattern_name is required for set_computed";
+      if (!ctx.patternExists(change.pattern_name))
+        return `Pattern "${change.pattern_name}" does not exist`;
+      if (isKernelPattern(change.pattern_name))
+        return `Computed facets apply to user patterns, not kernel pattern "${change.pattern_name}"`;
+      if (change.computed === null) return null; // explicit clear
+      if (change.computed === undefined)
+        return "computed is required for set_computed: the full list of [{name, rollup: {relation, fn, facet?}} | {name, formula}] (null or [] clears)";
+      const pat = preview.patterns.find((x) => x.name === change.pattern_name);
+      return validateComputed(ctx.db, change.pattern_name, change.computed, pat?.facets ?? []);
+    },
+    preview(change, preview) {
+      const pat = preview.patterns.find((p) => p.name === change.pattern_name);
+      if (!pat) return;
+      if (change.computed?.length) pat.computed = change.computed;
+      else delete pat.computed;
+    },
+    apply(change, { db }) {
+      db.exec(
+        "UPDATE _objects SET computed = ? WHERE name = ?",
+        change.computed?.length ? JSON.stringify(change.computed) : null, change.pattern_name
       );
     },
   },

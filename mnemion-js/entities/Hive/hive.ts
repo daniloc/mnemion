@@ -33,6 +33,7 @@ import * as served from "./served";
 import * as fed from "./federation";
 import * as reports from "./reports";
 import * as rel from "./relations";
+import * as computed from "./computed";
 import * as review from "./review";
 
 // === Constants ===
@@ -243,6 +244,8 @@ export class HiveDO extends DurableObject {
       // The relations this pattern may stand in (canonical names, `*` included),
       // so an agent reading the schema meets the link vocabulary that applies.
       relations: rel.relationsFor(this.db, patternName),
+      // Read-time derived facets, in evaluation order (set_computed).
+      ...(computed.readComputed(this.db, patternName).length ? { computed: computed.readComputed(this.db, patternName) } : {}),
     }, null, 2);
   }
 
@@ -269,7 +272,8 @@ export class HiveDO extends DurableObject {
       // into agent transcripts) — strip secret + redact columns (e.g. _documents.r2_key,
       // which unlike a secret is NOT born-hashed and seal is its only protection) so a
       // redact-classified column never egresses, per the egress-sensitivity boundary.
-      const entry = seal(patternName, rows[0] as Record<string, unknown>);
+      // Computed facets (rollups + formulas) are derived here, never stored.
+      const entry = seal(patternName, computed.withComputed(this.db, patternName, [rows[0] as Record<string, unknown>])[0]);
       const result: any = { pattern: patternName, entry };
 
       // Superseded entries are annotated, never hidden — the chain stays navigable

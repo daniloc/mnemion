@@ -449,6 +449,8 @@ Note: tools may need to be loaded before first use. If a tool call fails, load i
             conflict_check: z.enum(["annotate", "off"]).optional().describe("Write-time semantic overlap advisory on create (default: annotate)"),
             exclusive_facets: z.array(z.string()).optional().describe("Facets where only one active entry per value should exist — duplicates get a supersession advisory"),
           }).nullable().optional().describe("Memory policy (for set_memory_policy; null clears the policy)"),
+          // Carried as data; computed.ts validates every field and names what it refuses.
+          computed: z.array(z.record(z.string(), z.unknown())).nullable().optional().describe('Computed facets (for set_computed): the FULL list, in evaluation order, each {name, description?, rollup: {relation, fn: sum|count|avg|min|max, facet?}} or {name, description?, formula: "planned - spent"}. null or [] clears'),
           // Relation vocabulary (declare_relation / amend_relation / retire_relation).
           // Rules live in entities/Hive/relations.ts; these only CARRY the payload.
           // Every relation field passes through (nullable, and Phase 2 fields too) so
