@@ -14,7 +14,7 @@ import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mc
 import { z } from "zod";
 import type { HiveDO } from "../Hive/hive";
 import { PRODUCT_NAME, URI_SCHEME, uri, HIVE_ID, OWNER_ACTOR } from "../../shared/core/constants";
-import { mutateGate, findGatedBatchOp, normalizeMutateData, isSingleOpData, consentKey } from "../Hive/mutate-gate";
+import { normalizeMutateData, isSingleOpData } from "../Hive/mutate-gate";
 import { CHANGE_TYPE_NAMES } from "../Hive/evolution";
 import { FORMAT_IDS } from "../../shared/core/format-palette";
 import { TOOLS } from "./tools";
@@ -93,36 +93,12 @@ Note: tools may need to be loaded before first use. If a tool call fails, load i
     return this.props?.actor ?? OWNER_ACTOR;
   }
 
-  /** Ask a person to approve a consent-gated call. Returns null once they have
-   *  (the caller proceeds), or the tool result telling the agent where the person
-   *  approves it. The request is bound to the exact call AND to this member, so an
-   *  approval for one call, or one member's agent, never confirms another. */
-  private async needsApproval(
-    hive: DurableObjectStub<HiveDO>,
-    key: string,
-    req: { pattern: string; operation: string; message: string; detail: unknown },
-  ) {
-    const actor = this.actor();
-    const res = await hive.requestConsent(`${actor}|${key}`, {
-      actor,
-      pattern: req.pattern,
-      operation: req.operation,
-      message: req.message,
-      detail: JSON.stringify(req.detail, null, 2),
-    });
-    if (res.approved) return null;
-    return {
-      content: [{
-        type: "text" as const,
-        text: JSON.stringify({
-          approval_required: true,
-          message: `${req.message} A person has to approve this before it happens: ask them to open ${res.approve_url} and confirm with their passkey (or the master secret). When they say it's approved, call again with exactly the same arguments.`,
-          approve_url: res.approve_url,
-          pattern: req.pattern,
-          operation: req.operation,
-        }, null, 2),
-      }],
-    };
+  /** Turn the hive's gate answer into a tool result, or null to proceed. */
+  private gated(answerJson: string) {
+    const a = JSON.parse(answerJson);
+    if (a.pass) return null;
+    if (a.error) return { isError: true as const, content: [{ type: "text" as const, text: a.message }] };
+    return { content: [{ type: "text" as const, text: JSON.stringify(a, null, 2) }] };
   }
 
   private getHive(): DurableObjectStub<HiveDO> {
@@ -530,12 +506,7 @@ Note: tools may need to be loaded before first use. If a tool call fails, load i
       async ({ change_id, revert_history_id }) => {
         // Revert mode
         if (revert_history_id != null) {
-          const pending = await this.needsApproval(hive, `revert:${revert_history_id}`, {
-            pattern: "_schema_history",
-            operation: "revert",
-            message: `Revert the whole hive to the state before history entry ${revert_history_id}. This restores ALL data, not just schema, and can't be undone.`,
-            detail: { revert_history_id },
-          });
+          const pending = this.gated(await hive.gateChange(this.actor(), null, revert_history_id));
           if (pending) return pending;
 
           const result = await hive.revertChange(revert_history_id);
@@ -559,35 +530,11 @@ Note: tools may need to be loaded before first use. If a tool call fails, load i
           };
         }
 
-        // Consent boundary: publishing an entry (set_sharing to public/unlisted)
-        // exposes private data over HTTP at /o/entry/{pattern}/{id}. Like adding
-        // a federation host, this must pass an explicit confirmation round-trip
-        // so an agent acting on prompt-injected content can't silently exfiltrate
-        // the owner's memory by flipping an entry's visibility.
-        const specJson = await hive.getPendingChange(change_id);
-        if (specJson) {
-          let spec: any = null;
-          try { spec = JSON.parse(specJson); } catch { /* refused below */ }
-          if (!spec) {
-            return { isError: true as const, content: [{ type: "text" as const, text: "This pending change can't be read, so it can't be applied. Propose it again." }] };
-          }
-          // evolution.ts defaults an omitted visibility to "public", so treat a
-          // missing visibility as public here too — otherwise an unconfirmed
-          // publish slips through.
-          const effectiveVis = spec?.visibility ?? "public";
-          if (spec && spec.type === "set_sharing" && effectiveVis !== "private") {
-            const exposure = effectiveVis === "public"
-              ? "readable by anyone (and edge-cached)"
-              : "readable by anyone holding an access token";
-            const pending = await this.needsApproval(hive, `sharing:${change_id}:${specJson}`, {
-              pattern: "_shared",
-              operation: "set_sharing",
-              message: `Make ${spec.pattern_name ?? "this entry"}#${spec.entry_id ?? "?"} ${effectiveVis}: ${exposure} over HTTP.`,
-              detail: spec,
-            });
-            if (pending) return pending;
-          }
-        }
+        // Changes whose effect reaches past structure (publishing an entry,
+        // rewriting doctrine) wait for a person: policy.ts changeApproval decides,
+        // the hive's gate opens or spends the approval.
+        const pendingChange = this.gated(await hive.gateChange(this.actor(), change_id, null));
+        if (pendingChange) return pendingChange;
 
         const result = await hive.applyChange(change_id);
         const parsed = JSON.parse(result);
@@ -749,14 +696,9 @@ Note: tools may need to be loaded before first use. If a tool call fails, load i
           // de-escalation) is allowed inside a batch. The eligibility rule is a
           // pure derivation of policy.ts (findGatedBatchOp), shared with the
           // single-op gate so the two can't drift.
-          const gated = findGatedBatchOp(batchData);
-          if (gated) {
-            return {
-              isError: true as const,
-              content: [{ type: "text" as const, text: `"${gated.pattern}" requires explicit confirmation and cannot be modified inside a batch. Submit it as a single mutate.` }],
-            };
-          }
-          const result = await hive.batchMutate(JSON.stringify(batchData), this.props?.actor ?? OWNER_ACTOR);
+          const batchGate = this.gated(await hive.gateBatch(JSON.stringify(batchData)));
+          if (batchGate) return batchGate;
+          const result = await hive.batchMutate(JSON.stringify(batchData), this.actor());
           const parsed = JSON.parse(result);
           if (parsed.error) {
             return {
@@ -786,42 +728,11 @@ Note: tools may need to be loaded before first use. If a tool call fails, load i
           };
         }
 
-        // Confirmation gate for consent-boundary patterns (system docs,
-        // federation allow-list, entry sharing, members, publications, …). The
-        // DECISION — patch-reject vs. round-trip vs. pass — is the pure
-        // mutateGate predicate (shared with the batch rule, derived from
-        // policy.ts); only the interactive round-trip MECHANICS (checkAndArmConsent
-        // + re-issue) live here, because only the MCP path can satisfy them.
-        // An update that leaves visibility out keeps the row's stored one, so the
-        // gate is told what that is: editing something already public is exposure.
-        const stored = resolvedOp === "update" && typeof singleData.id === "number"
-          ? await hive.storedVisibility(pattern, singleData.id)
-          : null;
-        const gate = mutateGate(pattern, resolvedOp, singleData, stored);
-        if (gate.kind === "patch_rejected") {
-          // patch edits a text facet directly, skipping the kernel validation
-          // hooks (e.g. isBlockedFederationHost) AND the confirmation round-trip —
-          // an agent could patch _federation_hosts.host from an approved host to
-          // an attacker host and leak the token. These patterns must go through
-          // create/update.
-          return {
-            isError: true as const,
-            content: [{ type: "text" as const, text: `"${pattern}" cannot be modified with patch (it would bypass validation and confirmation). Use create or update.` }],
-          };
-        }
-        if (gate.kind === "round_trip") {
-          // Escalating ops (create/update/unarchive) require a round-trip; the
-          // first call returns confirmation_required and the agent must re-issue
-          // the identical call to commit. archive (removal) is de-escalation and
-          // is allowed without one.
-          const pending = await this.needsApproval(hive, consentKey(pattern, resolvedOp, singleData), {
-            pattern,
-            operation: resolvedOp,
-            message: gate.policy.message,
-            detail: singleData,
-          });
-          if (pending) return pending;
-        }
+        // The consent gate (hive.gateWrite, shared with OAuth bearers on /api):
+        // patch on a gated pattern is refused; an escalating write waits for a
+        // person's approval of this exact call.
+        const pending = this.gated(await hive.gateWrite(this.actor(), pattern, resolvedOp, JSON.stringify(singleData)));
+        if (pending) return pending;
 
         const result = await hive.mutate(pattern, resolvedOp, JSON.stringify(singleData), this.actor());
         const parsed = JSON.parse(result);

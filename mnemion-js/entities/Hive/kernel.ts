@@ -159,14 +159,15 @@ const CORE_ON_CREATE: Record<string, CreateHook> = {
         return { error: true, message: `A token's "member" must be an active roster member; "${member}" is not in the roster.` };
     }
     // A token speaks for the member who minted it. Only the owner may mint a token
-    // for someone else (an invite names the invitee) or a member-less one (which
-    // resolves to the owner). A member's own tokens are always theirs, so a member
-    // can never make writes read as another person's. Register tokens are exempt
-    // from the first half: they name the invitee, and the register rules below
-    // refuse any member who already holds a live passkey.
+    // for someone else or a member-less one (which resolves to the owner), and
+    // only the owner mints invites (who joins the hive, and whose passkey is bound
+    // to whom, is the owner's decision). A member's own tokens are always theirs,
+    // so a member can never make writes read as another person's.
     if (ctx.actor !== "owner") {
-      if (data.member == null && scope !== "register") data.member = ctx.actor;
-      else if (data.member !== ctx.actor && scope !== "register")
+      if (scope === "register")
+        return { error: true, message: "Only the owner can invite someone or bind a passkey to a member." };
+      if (data.member == null) data.member = ctx.actor;
+      else if (data.member !== ctx.actor)
         return { error: true, message: `A token you mint is attributed to you ("${ctx.actor}"); only the owner can mint a token for another member.` };
     }
 
@@ -199,7 +200,8 @@ const CORE_ON_CREATE: Record<string, CreateHook> = {
         return { error: true, message: `Invalid mode "${c.mode}". Use "replace" or "append".` };
       data.constraints = JSON.stringify(c);
       // Upload tokens: 15-min TTL, single-use
-      data.expires_at = data.expires_at || new Date(Date.now() + 15 * 60_000).toISOString();
+      // A ticket lives 15 minutes, whatever the caller asked for.
+      data.expires_at = new Date(Date.now() + 15 * 60_000).toISOString();
       data.single_use = 1;
     }
 
@@ -224,7 +226,8 @@ const CORE_ON_CREATE: Record<string, CreateHook> = {
       if (ctx.entryField("_documents", c.document_id as number, "stored_at"))
         return { error: true, message: `Document ${c.document_id} already has its file. Create a new document to store another.` };
       data.constraints = JSON.stringify({ document_id: c.document_id });
-      data.expires_at = data.expires_at || new Date(Date.now() + 15 * 60_000).toISOString();
+      // A ticket lives 15 minutes, whatever the caller asked for.
+      data.expires_at = new Date(Date.now() + 15 * 60_000).toISOString();
       data.single_use = 1;
     }
 
@@ -264,7 +267,10 @@ const CORE_ON_CREATE: Record<string, CreateHook> = {
       data.member = member;
       data.constraints = JSON.stringify({ member });
       data.single_use = 1;
-      data.expires_at = data.expires_at || new Date(Date.now() + 7 * 24 * 60 * 60_000).toISOString();
+      // An invite lives at most 7 days.
+      const week = Date.now() + 7 * 24 * 60 * 60_000;
+      const asked = typeof data.expires_at === "string" ? Date.parse(data.expires_at) : NaN;
+      data.expires_at = new Date(Number.isFinite(asked) ? Math.min(asked, week) : week).toISOString();
     }
 
     // Default TTL for wildcard tokens (old auth code behavior)
@@ -327,7 +333,7 @@ const CORE_ON_CREATE: Record<string, CreateHook> = {
     }
     if (data.body_facet && !ctx.facetMeta(data.target_pattern as string, data.body_facet as string))
       return { error: true, message: `Facet "${data.body_facet}" does not exist on "${data.target_pattern}"` };
-    const vis = (data.visibility as string) || "public";
+    const vis = (data.visibility as string) || "private";
     if (!["public", "unlisted", "private"].includes(vis))
       return { error: true, message: `Invalid visibility "${vis}". Use "public", "unlisted", or "private".` };
     data.visibility = vis;
@@ -482,6 +488,10 @@ const CORE_ON_WRITE: Record<string, WriteHook> = {
     // cookie, OAuth grant and socket issued before active_since stops working
     // (credentialLive in shared/Auth/credentials.ts). So re-activating a suspended
     // or archived member never revives their old credentials; they need a new invite.
+    // The owner's own row is the root of the roster: it is never suspended.
+    if (typeof data.id === "number" && ctx.entryField("_members", data.id as number, "label") === "owner"
+        && data.status !== undefined && data.status !== "active")
+      return { error: true, message: "The owner can't be suspended." };
     const stored = typeof data.id === "number" ? ctx.entryField("_members", data.id as number, "status") : null;
     const becomesActive =
       operation === "unarchive" ||
@@ -772,6 +782,12 @@ export function applyKernelRules(
     if (!EXPOSURE_VISIBILITIES.includes(data.visibility as string))
       return { error: true, message: `Invalid visibility "${String(data.visibility)}". Use "private", "unlisted", or "public".` };
   }
+
+  // The owner's roster row is never archived: it's what the owner sentinel and
+  // every owner-only rule resolve against.
+  if (pattern === "_members" && operation === "archive" && typeof data.id === "number"
+      && ctx.entryField("_members", data.id as number, "label") === "owner")
+    return { error: true, message: "The owner's roster entry can't be archived." };
 
   let working = data;
   if (operation === "create" && ON_CREATE[pattern]) {

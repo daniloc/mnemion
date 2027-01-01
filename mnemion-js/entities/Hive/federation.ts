@@ -115,6 +115,12 @@ export async function federatedResolve(
         if (isBlockedFederationHost(next.host) || !ctx.isHostAllowed(next.host)) {
           return ctx.errorJson(`Refusing to follow redirect from ${host} to non-allow-listed host ${next.host} (token not sent).`);
         }
+        // Federation reads a peer's outputs: every hop stays under /o/, on
+        // whichever allow-listed host, so no redirect walks the request (token
+        // or not) to another route there.
+        if (!next.pathname.startsWith("/o/")) {
+          return ctx.errorJson(`Refusing to follow redirect from ${host} outside /o/ (${next.pathname}).`);
+        }
         currentUrl = next.toString();
         continue;
       }

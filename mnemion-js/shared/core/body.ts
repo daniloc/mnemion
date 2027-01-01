@@ -36,3 +36,17 @@ export async function readLimitedText(response: Response, maxBytes: number): Pro
   if (!buf) throw new Error(`response larger than ${maxBytes} bytes`);
   return new TextDecoder().decode(buf);
 }
+
+/** The largest JSON body an API or auth route reads. */
+export const JSON_BODY_BYTES = 4_194_304;
+
+/** Read a JSON body, bounded. Returns null when it's too large or not JSON. */
+export async function readJsonBody<T = unknown>(request: Request, maxBytes: number = JSON_BODY_BYTES): Promise<T | null> {
+  const buf = await readLimitedBody(request, maxBytes);
+  if (!buf) return null;
+  try {
+    return JSON.parse(new TextDecoder().decode(buf)) as T;
+  } catch {
+    return null;
+  }
+}

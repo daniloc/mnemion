@@ -120,3 +120,29 @@ Declarative HTTP dispatch and session machinery: pattern-matched route table plu
   checklist: encrypted-storage dismissed: nothing is stored
   checklist: key-rotation-compatibility dismissed: no keys
   checklist: separation-of-duties dismissed: roles are not involved
+- every public route declares its cost guard: Every route a client can reach without authenticating runs under a declared rate limit, applied by the router before the handler.
+  over: every core and feature route whose auth is none or configured
+  via: every public route declares its cost guard
+  because: A limit each handler has to remember is a limit some handler forgets.
+  crossing: served-untrusted -> storage
+  entrances: none
+  kinds: budget
+  checklist: bounded-admission declared as every public route declares its cost guard
+  checklist: fair-admission declared as every public route declares its cost guard
+  checklist: rate-budget declared as every public route declares its cost guard
+  checklist: memory-budget dismissed: bodies are bounded separately
+  checklist: execution-budget dismissed: per-request CPU is the platform's limit
+  checklist: circuit-breaker-policy dismissed: the limiter fails open by design when unbound
+- every body read is bounded: Worker code reads a request or response body only through the bounded readers in shared/core/body.ts.
+  over: every worker source file, searched for direct json, text, arrayBuffer, formData and blob body reads outside body.ts and one declared read of bytes the worker stored itself
+  via: every body read is bounded
+  because: A body read directly is read to the end, however large the sender makes it.
+  crossing: served-untrusted -> storage
+  entrances: none
+  kinds: budget
+  checklist: bounded-admission dismissed: admission is the rate limit's concern
+  checklist: fair-admission dismissed: fairness is the rate limit's concern
+  checklist: rate-budget dismissed: request rates are the rate limit's concern
+  checklist: memory-budget declared as every body read is bounded
+  checklist: execution-budget dismissed: parsing a bounded body is bounded
+  checklist: circuit-breaker-policy dismissed: no remote service is involved

@@ -48,8 +48,8 @@ export const documents: Feature = {
   // /f/:id serves a stored blob (numeric-id-guarded, visibility-gated). The /f/
   // backendPrefix keeps an unmatched GET off the SPA shell.
   routes: [
-    { method: "POST", pattern: "/f/:token", where: { token: HEX_TOKEN_RE }, handler: uploadDocument, backendPrefix: "/f/" },
-    { method: "GET",  pattern: "/f/:id",    where: { id: /^\d+$/ },              handler: cached(serveDocument) },
+    { method: "POST", pattern: "/f/:token", where: { token: HEX_TOKEN_RE }, limit: "ingress", handler: uploadDocument, backendPrefix: "/f/" },
+    { method: "GET",  pattern: "/f/:id",    where: { id: /^\d+$/ },              limit: "public",  handler: cached(serveDocument) },
   ],
   effects: {
     _documents: {

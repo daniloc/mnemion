@@ -29,7 +29,8 @@ describe("instance-identity host resolution", () => {
     // [configured, lastKnown, expected]
     const CASES: Array<[string | null | undefined, string | null, string]> = [
       [WORKER_HOST_PLACEHOLDER, "observed.local", "observed.local"], // placeholder → dev fallback
-      [WORKER_HOST_PLACEHOLDER, null, WORKER_HOST_PLACEHOLDER],       // placeholder, nothing observed
+      [WORKER_HOST_PLACEHOLDER, null, "localhost"],                   // placeholder, nothing observed: never the claimable placeholder
+      ["your-test-worker.workers.dev", "observed.local", "observed.local"], // the test env's placeholder is a placeholder too
       [undefined, "observed.local", "observed.local"],               // unset → dev fallback
       [null, null, "localhost"],                                     // nothing at all → localhost
       ["", "observed.local", "observed.local"],                      // empty string is not "configured"

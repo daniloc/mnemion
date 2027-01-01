@@ -20,6 +20,9 @@ export const writePolicy: Record<string, KernelPolicy> = {
     class: "kernel_consent" as KernelPolicy["class"],
     consent: {
       condition: "on_expose",
+      // Archiving deletes the file from R2, which history revert can't bring back.
+      gateArchive: true,
+      archiveMessage: "Archiving this document deletes its stored file, and that can't be undone by reverting history.",
       message:
         "Making this document non-private serves its file over HTTP at /f/{id} (public = readable by anyone and edge-cached; unlisted = readable by anyone with an access token). Only proceed if the human approved publishing this file.",
     },

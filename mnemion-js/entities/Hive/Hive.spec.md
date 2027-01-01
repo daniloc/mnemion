@@ -569,7 +569,7 @@ The single per-user Durable Object that owns all SQLite data and funnels every a
   checklist: worker-fencing dismissed: one hive serializes every request and approval
   checklist: commit-ordered-effects dismissed: the gated write runs only on the call after approval
   checklist: resumption-coverage dismissed: an expired request is simply opened again by the next call
-- exposure gate totality: Every pattern that serves content on the open web needs a person's approval to become public or unlisted, to be edited while it is, or to be unarchived, and no other visibility value exists.
+- exposure gate totality: Every pattern that serves content on, or takes content from, the open web needs a person's approval to become public or unlisted, to be edited while it is, or to be unarchived, and no other visibility value exists.
   over: outputs, documents and pages, each created with and without a visibility, edited while private, public or unknown, unarchived, and written with an unknown visibility
   via: exposure gate totality
   because: Putting hive content on the open web is the same decision whichever pattern serves it and whether it's a new entry or an edit to a public one.
@@ -607,7 +607,7 @@ The single per-user Durable Object that owns all SQLite data and funnels every a
   checklist: scoped-reads dismissed: this rule limits what a mapping can read from a request, not which rows a reader sees
   checklist: redaction declared as ingress withholds credentials
 - federation token stays on its origin: A federation token is sent only to the origin it was given for, under /o/.
-  over: dot-segment, encoded and nested paths, and a redirect from an allow-listed host to another allow-listed host
+  over: dot-segment, encoded and nested paths, a redirect from an allow-listed host to another allow-listed host, and a redirect on the same host outside /o/
   via: federation token stays on its origin
   because: A token is a grant from one peer for its outputs; it must not reach another route or another host.
   crossing: owner-trusted -> federated
@@ -659,3 +659,50 @@ The single per-user Durable Object that owns all SQLite data and funnels every a
   kinds: read
   checklist: scoped-reads dismissed: every owner read is in scope; this rule removes a column, not rows
   checklist: redaction declared as redacted columns never leave
+- owner-only roster: Only the owner changes who belongs to the hive, mints or approves invites, or trusts a federation peer, and the owner's own roster entry is never suspended or archived.
+  over: member creates, suspensions, archives and invite mints by a member, federation-host creates by a member, and suspending or archiving the owner's row
+  via: owner-only roster
+  because: Roster control decides whose credentials work and whose passkey is bound to whom.
+  crossing: agent-mcp -> owner-trusted
+  entrances: none
+  kinds: identity, state
+  checklist: capability-authorization declared as owner-only roster
+  checklist: canonical-encoding dismissed: member labels are compared exactly
+  checklist: identity-continuity declared as owner-only roster
+  checklist: revalidated-permission dismissed: the actor is checked on every write at the engine
+  checklist: separation-of-duties declared as owner-only roster
+  checklist: legal-state-succession declared as owner-only roster
+  checklist: supersession-safety dismissed: roster writes are single operations
+  checklist: worker-fencing dismissed: one hive serializes every write
+  checklist: commit-ordered-effects dismissed: the refusal happens before any write
+  checklist: resumption-coverage dismissed: nothing is resumed
+- consent gate covers every non-browser writer: Every write that isn't a person in this site's own pages goes through the same consent gate, whether it arrives as an MCP tool call or an OAuth bearer on the web API, and covers doctrine rewrites, irreversible archives, the charter, ingress endpoints and every reusable token.
+  over: an OAuth bearer's gated create, batch and doctrine change through /api beside a browser cookie's write, and the hive gate for a doctrine change, a document archive, a charter entry, a public ingress endpoint and a single-resource read token
+  via: consent gate covers every non-browser writer
+  because: An approval gate on one plane only moves the problem to the next plane, and the charter, doctrine, ingress and reusable tokens all hand an agent standing influence or access.
+  crossing: served-untrusted -> owner-trusted
+  entrances: mutate entry, batch mutate, evolve schema
+  kinds: credential, state
+  checklist: capability-authorization declared as consent gate covers every non-browser writer
+  checklist: revalidated-permission declared as consent gate covers every non-browser writer
+  checklist: message-authenticity dismissed: the writer is authenticated by cookie, bearer or MCP grant before the gate
+  checklist: encrypted-storage dismissed: nothing is encrypted
+  checklist: key-rotation-compatibility dismissed: no keys
+  checklist: separation-of-duties declared as consent gate covers every non-browser writer
+  checklist: legal-state-succession dismissed: the gate decides before the write
+  checklist: supersession-safety dismissed: each approval is bound to one exact call
+  checklist: worker-fencing dismissed: one hive serializes every request and approval
+  checklist: commit-ordered-effects dismissed: the gated write runs only on the call after approval
+  checklist: resumption-coverage dismissed: an expired request is opened again by the next call
+- approval shows the whole call: The approval page shows the fields that decide what a call does first, and a call too large to show in full can't be approved.
+  over: a call whose deciding fields come after a long one, a call over the display limit through the hive gate, and the stored detail
+  via: approval shows the whole call
+  because: A person approves what they can see; anything past what the page shows is not approved.
+  crossing: agent-mcp -> owner-trusted
+  entrances: none
+  kinds: output
+  checklist: destination-confinement dismissed: the detail is shown only on this site's approval page
+  checklist: redaction dismissed: the call's own data is shown to the person approving it
+  checklist: commit-ordered-effects dismissed: showing the detail has no commit
+  checklist: circuit-breaker-policy dismissed: no remote service is called
+  checklist: declared-target-coverage declared as approval shows the whole call

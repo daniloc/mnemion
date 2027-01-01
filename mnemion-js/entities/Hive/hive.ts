@@ -18,7 +18,8 @@ import { evaluateMapping } from "./transform";
 import { bootSchema, applyTokenHashScrub } from "./schema";
 import { KERNEL_COLUMN_SET, STRUCTURAL_KERNEL_COLUMNS } from "./kernel-columns";
 import { expandShortcut, normalizeHost } from "./kernel";
-import { isKernelPattern, isValidWriteTarget, writeClass, seal, sealAll, secretColumn, SENSITIVE_COLUMNS, primeIncluded, consentPolicy, withoutRedacted } from "./policy";
+import { isKernelPattern, isValidWriteTarget, writeClass, seal, sealAll, secretColumn, SENSITIVE_COLUMNS, primeIncluded, consentPolicy, withoutRedacted, changeApproval, reviewableDetail, REVIEW_DETAIL_MAX } from "./policy";
+import { mutateGate, findGatedBatchOp, consentKey } from "./mutate-gate";
 import { deriveLabel } from "./labels";
 import { logError } from "../../shared/core/log";
 import { resolveHost } from "../../shared/core/host";
@@ -1326,6 +1327,78 @@ export class HiveDO extends DurableObject {
 
   // === Consent: approved by a person, spent by the agent ===
 
+  /** The one consent gate for every write that isn't a person in the browser:
+   *  MCP tool calls and OAuth bearers on /api alike. Decides from policy.ts
+   *  (mutateGate, with the row's stored visibility for an edit) and, when the
+   *  write is gated, opens or spends the person's approval. Returns JSON:
+   *  {pass:true}, {error, message}, or {approval_required, approve_url, message}. */
+  async gateWrite(actor: string, named: string, namedOperation: string, dataJson: string): Promise<string> {
+    let d: any;
+    try { d = JSON.parse(dataJson); } catch { return JSON.stringify({ error: true, message: "data must be a JSON object" }); }
+    const shortcut = expandShortcut(named);
+    const pattern = shortcut?.pattern ?? named;
+    const operation = shortcut?.operation ?? namedOperation;
+    const stored = operation === "update" && d && typeof d.id === "number" ? await this.storedVisibility(pattern, d.id) : null;
+    const gate = mutateGate(named, namedOperation, d, stored);
+    if (gate.kind === "pass") return JSON.stringify({ pass: true });
+    if (gate.kind === "patch_rejected")
+      return JSON.stringify({ error: true, message: `"${gate.pattern}" cannot be modified with patch (it would bypass validation and approval). Use create or update.` });
+    const message = operation === "archive" ? (gate.policy.archiveMessage ?? gate.policy.message) : gate.policy.message;
+    return JSON.stringify(await this.approvalFor(actor, consentKey(pattern, operation, d), { pattern, operation, message, detail: d }));
+  }
+
+  /** The batch rule for the same writers: a gated op can't ride in a batch. */
+  gateBatch(opsJson: string): string {
+    let ops: any;
+    try { ops = JSON.parse(opsJson); } catch { return JSON.stringify({ error: true, message: "operations must be a JSON array" }); }
+    if (!Array.isArray(ops)) return JSON.stringify({ error: true, message: "operations must be a JSON array" });
+    const gated = findGatedBatchOp(ops);
+    if (gated) return JSON.stringify({ error: true, message: `"${gated.pattern}" needs a person's approval and can't be changed inside a batch. Submit it as a single mutate.` });
+    return JSON.stringify({ pass: true });
+  }
+
+  /** The gate for applying a schema change (or reverting history), for the same
+   *  writers. `revertHistoryId` set means a history revert. */
+  async gateChange(actor: string, changeId: string | null, revertHistoryId: number | null): Promise<string> {
+    if (revertHistoryId != null) {
+      return JSON.stringify(await this.approvalFor(actor, `revert:${revertHistoryId}`, {
+        pattern: "_schema_history", operation: "revert",
+        message: `Revert the whole hive to the state before history entry ${revertHistoryId}. This restores ALL data, not just schema, and can't be undone.`,
+        detail: { revert_history_id: revertHistoryId },
+      }));
+    }
+    const specJson = changeId ? await this.getPendingChange(changeId) : null;
+    if (!specJson) return JSON.stringify({ pass: true }); // apply reports the missing change itself
+    let spec: unknown = null;
+    try { spec = JSON.parse(specJson); } catch { /* changeApproval(null) fails closed */ }
+    const message = changeApproval(spec);
+    if (!message) return JSON.stringify({ pass: true });
+    const c = (spec ?? {}) as Record<string, unknown>;
+    return JSON.stringify(await this.approvalFor(actor, `change:${changeId}:${specJson}`, {
+      pattern: String(c.pattern_name ?? "_schema"), operation: String(c.type ?? "change"), message, detail: spec,
+    }));
+  }
+
+  /** Open or spend a person's approval for one exact call by one member. */
+  private async approvalFor(
+    actor: string,
+    key: string,
+    req: { pattern: string; operation: string; message: string; detail: unknown },
+  ): Promise<{ pass: true } | { error: true; message: string } | { approval_required: true; approve_url: string; message: string; pattern: string; operation: string }> {
+    const detail = reviewableDetail(req.detail);
+    if (detail == null)
+      return { error: true, message: `This call is too large for a person to review (over ${REVIEW_DETAIL_MAX} characters). Split it into smaller writes.` };
+    const res = await this.requestConsent(`${actor}|${key}`, { actor, pattern: req.pattern, operation: req.operation, message: req.message, detail });
+    if (res.approved) return { pass: true };
+    return {
+      approval_required: true,
+      approve_url: res.approve_url,
+      message: `${req.message} A person has to approve this before it happens: ask them to open ${res.approve_url} and confirm with their passkey (or the master secret). When they say it's approved, call again with exactly the same arguments.`,
+      pattern: req.pattern,
+      operation: req.operation,
+    };
+  }
+
   /** A consent-gated call asks for approval. The first call opens a request for
    *  this exact call (the key binds pattern, operation, data and actor) and
    *  returns the URL a person opens to approve it; calling again before approval
@@ -1338,6 +1411,8 @@ export class HiveDO extends DurableObject {
     key: string,
     req: { actor: string; pattern: string; operation: string; message: string; detail: string },
   ): Promise<{ approved: true } | { approved: false; approve_url: string }> {
+    // Nothing larger than a person can read in full is ever put in front of them.
+    if (req.detail.length > REVIEW_DETAIL_MAX) return { approved: false, approve_url: this.instanceUrl("approve/too-large") };
     try {
       this.db.exec(`DELETE FROM _pending_consent WHERE expires_at < datetime('now')`);
       const row = this.db.exec(
@@ -1353,7 +1428,7 @@ export class HiveDO extends DurableObject {
         this.db.exec(
           `INSERT INTO _pending_consent (key, approval_id, actor, pattern, operation, message, detail, expires_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', '+60 minutes'))`,
-          key, id, req.actor, req.pattern, req.operation, req.message, req.detail.slice(0, 20_000)
+          key, id, req.actor, req.pattern, req.operation, req.message, req.detail
         );
       }
       return { approved: false, approve_url: this.instanceUrl(`approve/${id}`) };
@@ -1420,6 +1495,10 @@ export class HiveDO extends DurableObject {
   async resolveTokenConstraints(token: string, requiredScope: string): Promise<string> {
     const t = await cred.findAccessToken(this.db, token);
     if (!t || !cred.scopeMatches(t.scope, requiredScope)) return JSON.stringify({ valid: false });
+    // A single-use token is spent on its first use; a git clone makes many
+    // requests, so a single-use token is never accepted here rather than being
+    // replayable across them.
+    if (t.single_use) return JSON.stringify({ valid: false });
     // Absent constraints = no scope restriction (intended). Present-but-MALFORMED
     // constraints must fail CLOSED — never widen a scoped token to full access
     // because its constraints JSON couldn't be parsed.

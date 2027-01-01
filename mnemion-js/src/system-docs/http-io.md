@@ -119,7 +119,7 @@ Now `POST /i/webhook` with a JSON body creates an entry in `events`.
 - `target_object` (required) — which pattern to create entries in (must exist)
 - `field_mapping` — JSON mapping target facets to transform expressions (see below)
 - `body_field` — simple mode: store the raw POST body in this single facet
-- `visibility` — `public` (default) or `private`
+- `visibility` — `private` (default, accepts nothing), `unlisted` (posters need a bearer token with `write:input:{path}` scope), or `public`. Opening an endpoint, or editing an open one, needs a person's approval.
 
 Use `field_mapping` OR `body_field`, not both. If neither is set, the raw body is stored as `body` on the target.
 
@@ -160,7 +160,7 @@ Archiving an `_outputs`, `_inputs`, or `_publications` entry frees its path for 
 
 ## Approval
 
-Actions that put hive content on the web, grant standing access, or change what every future agent reads are approved by a person, not by the agent. The first call returns `approval_required` and an `approve_url`. Give the person the link: they see exactly what will happen and confirm with their passkey (or the master secret). When they say it's approved, repeat the call with exactly the same arguments; it goes through once. Repeating the call before they approve only returns the same link. Requests expire after an hour.
+Actions that put hive content on the web, let outsiders write into it, grant standing access (members, federation hosts, any reusable token), delete something for good (archiving a document or a member), or change what every future agent reads (system docs, the charter, a pattern's doctrine) are approved by a person, not by the agent. The first call returns `approval_required` and an `approve_url`. Give the person the link: they see exactly what will happen and confirm with their passkey (or the master secret). When they say it's approved, repeat the call with exactly the same arguments; it goes through once. Repeating the call before they approve only returns the same link. Requests expire after an hour.
 
 ## Served content
 

@@ -18,11 +18,11 @@ describe("credential-mint gating totality", () => {
     expect(ungated).toEqual([]);
   });
 
-  it("a broad token mint round-trips; a narrow/inert one stays benign", () => {
-    for (const scope of ["*", "read", "write", "read:entry", "write:input", "marketplace"])
-      expect(consentRoundTripRequired("_access_tokens", "create", { scope }), `broad "${scope}" must gate`).toBe(true);
-    for (const scope of ["upload", "document", "register", "read:entry:axioms:7", "read:output:reports", "write:input:reports"])
-      expect(consentRoundTripRequired("_access_tokens", "create", { scope }), `benign "${scope}" must not gate`).toBe(false);
+  it("a portable token mint round-trips; only tickets and inert invites stay benign", () => {
+    for (const scope of ["*", "read", "write", "read:entry", "write:input", "marketplace", "read:entry:axioms:7", "read:output:reports", "write:input:reports"])
+      expect(consentRoundTripRequired("_access_tokens", "create", { scope }), `portable "${scope}" must gate`).toBe(true);
+    for (const scope of ["upload", "document", "register"])
+      expect(consentRoundTripRequired("_access_tokens", "create", { scope }), `ticket "${scope}" must not gate`).toBe(false);
     // absent/non-string scope → broadest assumption → gate (fail-closed)
     expect(consentRoundTripRequired("_access_tokens", "create", {})).toBe(true);
   });

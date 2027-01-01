@@ -100,8 +100,12 @@ export async function hashToken(raw: string): Promise<string> {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** Find a valid (non-archived, non-expired, non-consumed) access token. Hashes
- *  the presented token and matches against the stored digest. */
+/** Find a usable access token: not archived, expired or consumed, AND live —
+ *  its member is active and it was minted since they last became active
+ *  (credentialLive). This is the one lookup every token path goes through
+ *  (served reads, ingress, uploads, document tickets, marketplace, invites, MCP,
+ *  sign-in codes), so liveness can't be skipped by a path that forgets it.
+ *  Hashes the presented token and matches against the stored digest. */
 export async function findAccessToken(db: DB, token: string): Promise<any | null> {
   const rows = db.exec(
     `SELECT * FROM "_access_tokens" WHERE token = ? AND archived_at IS NULL AND consumed_at IS NULL`,
@@ -110,6 +114,7 @@ export async function findAccessToken(db: DB, token: string): Promise<any | null
   if (rows.length === 0) return null;
   const row = rows[0];
   if (row.expires_at && new Date(row.expires_at) < new Date()) return null;
+  if (!credentialLive(db, row.member ?? OWNER_ACTOR, toUnix(row.created_at))) return null;
   return row;
 }
 
@@ -141,8 +146,8 @@ export async function resolveTokenActor(db: DB, token: string, requiredScope: st
   const accessToken = await findAccessToken(db, token);
   if (!accessToken) return null;
   if (!scopeMatches(accessToken.scope, requiredScope)) return null;
+  // Liveness was checked by findAccessToken.
   const member: string = accessToken.member ?? OWNER_ACTOR;
-  if (!credentialLive(db, member, toUnix(accessToken.created_at))) return null;
   if (accessToken.single_use) consumeToken(db, accessToken.id);
   return member;
 }

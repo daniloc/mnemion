@@ -17,6 +17,9 @@
  *  `npm run setup` (which pins the real host) leaves this placeholder — treated
  *  as "not meaningfully configured", so the dev fallback applies. */
 export const WORKER_HOST_PLACEHOLDER = "your-worker.workers.dev";
+/** Every placeholder wrangler.toml ships ([vars] and [env.test.vars]). Someone
+ *  else could claim either name, so neither is ever treated as this instance. */
+export const WORKER_HOST_PLACEHOLDERS: readonly string[] = [WORKER_HOST_PLACEHOLDER, "your-test-worker.workers.dev"];
 
 /**
  * Resolve the instance host. A real `configured` WORKER_HOST wins and the inbound
@@ -27,6 +30,6 @@ export function resolveHost(
   configured: string | null | undefined,
   lastKnownHost: string | null,
 ): string {
-  if (configured && configured !== WORKER_HOST_PLACEHOLDER) return configured;
-  return lastKnownHost ?? configured ?? "localhost";
+  if (configured && !WORKER_HOST_PLACEHOLDERS.includes(configured)) return configured;
+  return lastKnownHost ?? "localhost";
 }

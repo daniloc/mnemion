@@ -14,11 +14,11 @@
 // rides in data.facet.
 
 import { applyKernelRules, immutableFieldError, type KernelContext } from "./kernel";
-import { isInternalWriteProtected, isKernelPattern, isValidWriteTarget, withoutRedacted } from "./policy";
+import { isInternalWriteProtected, isKernelPattern, isValidWriteTarget, withoutRedacted, ownerOnlyPattern } from "./policy";
 import { coerceFacetValue, FACET_VALIDATORS } from "./facet-values";
 import { getMemoryPolicy } from "./prime";
 import { resolveUnlink, endStateViolations, touch, type Touched } from "./relations";
-import { uri } from "../../shared/core/constants";
+import { uri, OWNER_ACTOR } from "../../shared/core/constants";
 import { quoteIdent } from "../../shared/core/sql";
 import { livePasskeyExists } from "../../shared/Auth/credentials";
 import { logError } from "../../shared/core/log";
@@ -707,6 +707,11 @@ function mutateOne(ctx: DataContext, patternName: string, operation: string, dat
   // layer, so the engine itself confines them to user patterns — every kernel
   // target (System, Open, or Consent) is refused here, at the one chokepoint all
   // engine writes cross, rather than re-checked at each entry point.
+  // Owner-only patterns (the roster, the federation allow-list) are written by
+  // the owner alone, whatever the path or operation.
+  if (ownerOnlyPattern(patternName) && ctx.actor !== OWNER_ACTOR)
+    return { error: true, message: `Only the owner can change "${patternName}".` };
+
   if (!ctx.trusted && !isValidWriteTarget(patternName))
     return { error: true, message: `Pattern "${patternName}" is not a writable user pattern — ingress/upload write user patterns only.` };
 

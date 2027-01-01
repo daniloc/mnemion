@@ -64,6 +64,12 @@ type ConsentCondition = "always" | "on_expose" | "on_broad_token" | "patch_only"
 
 export interface ConsentPolicy {
   condition: ConsentCondition;
+  /** Archiving is irreversible here (it ends credentials or deletes stored
+   *  bytes), so it needs a person's approval too. Elsewhere archive is
+   *  de-escalation (un-publishing) and stays free. */
+  gateArchive?: boolean;
+  /** Shown to the person for a gated archive. */
+  archiveMessage?: string;
   /** Shown to the agent on the first (unconfirmed) call. */
   message: string;
 }
@@ -76,6 +82,9 @@ export interface KernelPolicy {
   // totality check — a renamed pattern silently dropped out of recall / started
   // churning the audit log. Folded in here so each kernel pattern's behavior is
   // one row, covered by the same boot-time totality check as write class.
+  /** Only the owner writes this pattern, through any path and any operation:
+   *  who belongs to the hive, and which peers it trusts, are the owner's to decide. */
+  ownerOnly?: boolean;
   primeInclude?: boolean; // surface this kernel pattern in prime recall (default: kernel patterns are excluded)
   auditExempt?: boolean;  // skip audit triggers (high-frequency append-only logs whose history is the data)
 }
@@ -99,7 +108,10 @@ const CORE_KERNEL_WRITE_POLICY: Record<string, KernelPolicy> = {
   // --- Consent-gated: agent-writable via MCP only, human round-trip ---
   _members: {
     class: WriteClass.Consent,
+    ownerOnly: true,
     consent: {
+      gateArchive: true,
+      archiveMessage: "Archiving a member ends every credential they hold (passkey, tokens, sessions, connected agents). Bringing them back needs a new invite.",
       condition: "always",
       message:
         "Adding a member grants another person standing access to this shared hive — everything in it becomes readable and writable by them. Only proceed if the human explicitly chose to share this hive with this person.",
@@ -107,6 +119,7 @@ const CORE_KERNEL_WRITE_POLICY: Record<string, KernelPolicy> = {
   },
   _federation_hosts: {
     class: WriteClass.Consent,
+    ownerOnly: true,
     consent: {
       condition: "always",
       message:
@@ -170,10 +183,29 @@ const CORE_KERNEL_WRITE_POLICY: Record<string, KernelPolicy> = {
     },
   },
 
+  // An ingress endpoint lets people outside the hive write into it. Opening one
+  // to the public (or to token holders), or editing one that is, needs a person's
+  // approval; a private endpoint accepts nothing and is free. Default private.
+  _inputs: {
+    class: WriteClass.Consent,
+    consent: {
+      condition: "on_expose",
+      message:
+        "This opens an ingress endpoint at POST /i/{path}: people outside the hive can create entries through it (public = anyone; unlisted = anyone with an access token).",
+    },
+  },
+  // The charter rides every prime response as standing guidance for every agent,
+  // like the system docs, so changing it needs a person's approval too.
+  _charter: {
+    class: WriteClass.Consent,
+    consent: {
+      condition: "always",
+      message: "The charter is read by every future agent session as standing guidance for this hive.",
+    },
+  },
+
   // --- Open: agent-writable kernel patterns, no consent ---
-  _inputs: { class: WriteClass.Open },
   _links: { class: WriteClass.Open },
-  _charter: { class: WriteClass.Open },
   _system_tasks: { class: WriteClass.Open },
   _short_term_fragments: { class: WriteClass.Open, primeInclude: true }, // working memory surfaces in recall
   _maintenance_passes: { class: WriteClass.Open },
@@ -249,6 +281,11 @@ export function isValidWriteTarget(pattern: string): boolean {
 /** Consent configuration for a pattern, or null if it carries none. */
 export function consentPolicy(pattern: string): ConsentPolicy | null {
   return KERNEL_WRITE_POLICY[pattern]?.consent ?? null;
+}
+
+/** True if only the owner may write this pattern (any operation, any path). */
+export function ownerOnlyPattern(pattern: string): boolean {
+  return KERNEL_WRITE_POLICY[pattern]?.ownerOnly === true;
 }
 
 /** True if this kernel pattern is surfaced in prime recall (most are excluded). */
@@ -429,6 +466,7 @@ export function consentRoundTripRequired(
   const policy = consentPolicy(pattern);
   if (!policy) return false;
   if (policy.condition === "patch_only") return false;
+  if (operation === "archive") return policy.gateArchive === true;
   if (operation !== "create" && operation !== "update" && operation !== "unarchive") return false;
   if (policy.condition === "on_expose") {
     // unarchive restores the entry's stored visibility, which isn't in the
@@ -446,10 +484,24 @@ export function consentRoundTripRequired(
   if (policy.condition === "on_broad_token") {
     // unarchive carries no scope ({id} only) — can't tell, so gate (fail-closed).
     if (operation === "unarchive") return true;
-    // absent/non-string scope defaults to "*" (the broadest) → round-trip.
-    return isBroadTokenScope(typeof data?.scope === "string" ? data.scope : "*");
+    // An update can't change scope (immutable after create) and leaves the
+    // token's power as it was, so only a mint is judged.
+    if (operation === "update") return false;
+    // Every bearer someone can carry off needs a person's approval: broad scopes,
+    // and read/write keys to single resources too (they never expire, and they
+    // hand out what an unlisted resource was shared to). Only single-use,
+    // target-bound tickets and inert invites are free.
+    const scope = typeof data?.scope === "string" ? data.scope : "*";
+    return !isTicketScope(scope);
   }
   return true; // always
+}
+
+/** A ticket: single-use and bound to one target (upload, document), or an invite
+ *  that is inert until a person approves it (register). The only mints that don't
+ *  need a person's approval. */
+export function isTicketScope(scope: string): boolean {
+  return /^(upload|document)(:|$)/.test(scope) || scope === "register";
 }
 
 /** A token scope is BROAD if minting it hands out a portable credential that grants
@@ -498,4 +550,51 @@ export function isBroadTokenScope(scope: string): boolean {
     if (parts.length >= leafDepth) return false; // reaches a single leaf → narrow
   }
   return true; // *, bare read/write, read:entry, read:entry:<pattern>, marketplace, unknown → broad
+}
+
+// === Schema changes a person approves ===
+//
+// The change types whose effect reaches past the hive's structure: publishing an
+// entry (set_sharing to anything but private) and rewriting a pattern's doctrine,
+// which every future agent reads as guidance. A history revert is approved the
+// same way (apply_change's revert_history_id). Returns what the person is asked,
+// or null when the change needs no approval. Unknown shapes fail closed.
+export function changeApproval(spec: unknown): string | null {
+  if (!spec || typeof spec !== "object") return "Apply a schema change that couldn't be read.";
+  const c = spec as Record<string, unknown>;
+  if (c.type === "set_sharing") {
+    const vis = c.visibility ?? "public"; // evolution.ts defaults an omitted visibility to public
+    if (vis === "private") return null;
+    return `Make ${String(c.pattern_name ?? "an entry")}#${String(c.entry_id ?? "?")} ${String(vis)} over HTTP (${vis === "public" ? "readable by anyone, and edge-cached" : "readable by anyone holding an access token"}).`;
+  }
+  if (c.type === "set_doctrine") {
+    return `Rewrite the doctrine of "${String(c.pattern_name)}". Every future agent reads a pattern's doctrine as guidance for how to use it.`;
+  }
+  return null;
+}
+
+// === What a person is shown when they approve ===
+
+/** Keys a person must see first, whatever order the call put them in. */
+const REVIEW_FIRST = [
+  "scope", "member", "visibility", "host", "path", "label", "role", "status", "format",
+  "source_pattern", "target_pattern", "pattern_name", "entry_id", "type", "id", "mime_type",
+];
+/** The most a person is asked to read. A call larger than this isn't approvable:
+ *  nothing can be pushed past what the page shows. */
+export const REVIEW_DETAIL_MAX = 20_000;
+
+/** The detail shown on the approval page: the security-relevant keys first, the
+ *  rest sorted, all of it — or null when it's too large to show in full. */
+export function reviewableDetail(data: unknown): string | null {
+  let ordered: unknown = data;
+  if (data && typeof data === "object" && !Array.isArray(data)) {
+    const o = data as Record<string, unknown>;
+    const keys = Object.keys(o);
+    const first = REVIEW_FIRST.filter((k) => k in o);
+    const rest = keys.filter((k) => !REVIEW_FIRST.includes(k)).sort();
+    ordered = Object.fromEntries([...first, ...rest].map((k) => [k, o[k]]));
+  }
+  const text = JSON.stringify(ordered, null, 2) ?? "null";
+  return text.length > REVIEW_DETAIL_MAX ? null : text;
 }

@@ -1,7 +1,8 @@
 import type { RouteHandler, RouteContext } from "../router";
-import { createSessionCookie, revokeAllSessions, timingSafeEqual, isDevAutoApprove, nowSeconds, rateLimit, clientIp } from "../router";
+import { createSessionCookie, revokeAllSessions, timingSafeEqual, isDevAutoApprove, nowSeconds } from "../router";
 import { PRODUCT_NAME, HIVE_ID, OWNER_ACTOR } from "../../core/constants";
 import { escapeXml } from "../../core/escape";
+import { readJsonBody } from "../../core/body";
 import { authPage, signInPage, setupPage as setupPageParts, approvalPage } from "../../Auth/pages";
 // @ts-ignore — text import via wrangler [[rules]] (.client.txt → string), built by vite.webauthn.ts.
 import webauthnClient from "../../../dist/fragment/webauthn.client.txt";
@@ -25,6 +26,7 @@ async function passkey(): Promise<PasskeyModule> {
 export function clientLine(
   client: { clientId: string; clientName?: string } | null,
   redirectUri?: string,
+  resource?: string | string[],
 ): string {
   if (!client) return "";
   let host: string | null = null;
@@ -42,7 +44,21 @@ export function clientLine(
   const name = client.clientName?.trim() || host || "An unnamed app";
   const source = host ? `from ${host}` : "self-registered, unverified";
   const to = redirect ? ` Access is sent to <strong>${escapeXml(redirect)}</strong>.` : "";
-  return `<p class="client">Sign in to give <strong>${escapeXml(name)}</strong> (${escapeXml(source)}) full read and write access to this hive.${to} Only continue if you started this from that app.</p>`;
+  const session = sessionPlaneRequested(resource)
+    ? `<p class="client"><strong>This app is asking for app access, not just agent access:</strong> it can read and write through this hive's web API and live updates, like the Mnemion app. Adding members, creating access tokens and publishing still wait for your approval. If you didn't expect an app, stop here.</p>`
+    : "";
+  return `<p class="client">Sign in to give <strong>${escapeXml(name)}</strong> (${escapeXml(source)}) full read and write access to this hive.${to} Only continue if you started this from that app.</p>${session}`;
+}
+
+/** True if an OAuth request's resource (RFC 8707) reaches beyond /mcp, into the
+ *  session plane (/api, /ws, /export). Consent-gated writes there wait for a
+ *  person like an agent's do (hive.gateWrite); the page says plainly that the
+ *  grant reaches further than an agent's. */
+function sessionPlaneRequested(resource: string | string[] | undefined): boolean {
+  const list = resource == null ? [] : Array.isArray(resource) ? resource : [resource];
+  return list.some((r) => {
+    try { return !/^\/mcp(\/|$)/.test(new URL(r).pathname); } catch { return true; }
+  });
 }
 
 // Complete the OAuth grant for the member who authenticated. `actor` is required:
@@ -69,21 +85,11 @@ async function actorForTypedSecret(ctx: RouteContext, secret: unknown): Promise<
   return ctx.hive.resolveTokenActor(secret, "*");
 }
 
-/** The sign-in and approval endpoints are public and write to KV; a per-client
- *  limit keeps them from being used to run up storage writes. */
-async function limited(ctx: RouteContext): Promise<Response | null> {
-  return rateLimit(ctx.env.RL_PUBLIC, `auth:${clientIp(ctx)}`);
-}
-
 const CID_RE = /^[a-f0-9-]{36}$/;
 
 async function readJson(ctx: RouteContext): Promise<Record<string, any>> {
-  try {
-    const v = await ctx.request.json();
-    return v && typeof v === "object" ? (v as Record<string, any>) : {};
-  } catch {
-    return {};
-  }
+  const v = await readJsonBody(ctx.request, 65_536);
+  return v && typeof v === "object" ? (v as Record<string, any>) : {};
 }
 
 /** Begin a passkey assertion over every registered credential; the challenge is
@@ -134,8 +140,6 @@ async function completeAssertion(
 // === OAuth sign-in ===
 
 export const authorize: RouteHandler = async (ctx) => {
-  const limit = await limited(ctx);
-  if (limit) return limit;
   // parseAuthRequest throws for a client it can't accept (e.g. a client ID
   // metadata document that is unreachable or names another URL): a bad request.
   const oauthReq = await (ctx.env as any).OAUTH_PROVIDER.parseAuthRequest(ctx.request).catch(() => null);
@@ -166,7 +170,7 @@ export const authorize: RouteHandler = async (ctx) => {
   return authPage(signInPage({
     mode: "oauth",
     authStateId,
-    clientLine: clientLine(client, oauthReq.redirectUri),
+    clientLine: clientLine(client, oauthReq.redirectUri, oauthReq.resource),
     hasPasskey,
   }));
 };
@@ -178,8 +182,6 @@ async function authState(ctx: RouteContext, authStateId: unknown): Promise<any |
 }
 
 export const authVerify: RouteHandler = async (ctx) => {
-  const limit = await limited(ctx);
-  if (limit) return limit;
   const { authStateId, secret } = await readJson(ctx);
   // The session is checked first, so a one-time code is never spent on an
   // expired sign-in.
@@ -195,8 +197,6 @@ export const authVerify: RouteHandler = async (ctx) => {
 };
 
 export const passkeyBegin: RouteHandler = async (ctx) => {
-  const limit = await limited(ctx);
-  if (limit) return limit;
   const { authStateId } = await readJson(ctx);
   // Only a sign-in that exists gets a challenge: no KV write for made-up ids.
   if (!(await authState(ctx, authStateId))) return Response.json({ error: "Session expired" }, { status: 400 });
@@ -204,8 +204,6 @@ export const passkeyBegin: RouteHandler = async (ctx) => {
 };
 
 export const passkeyComplete: RouteHandler = async (ctx) => {
-  const limit = await limited(ctx);
-  if (limit) return limit;
   const body = await readJson(ctx);
   const oauthReq = await authState(ctx, body.authStateId);
   if (!oauthReq) return Response.json({ error: "Session expired" }, { status: 400 });
@@ -243,8 +241,6 @@ async function resolveSetupToken(ctx: RouteContext, token: unknown): Promise<
 export const setupPage: RouteHandler = async () => authPage(setupPageParts());
 
 export const setupBegin: RouteHandler = async (ctx) => {
-  const limit = await limited(ctx);
-  if (limit) return limit;
   const { token } = await readJson(ctx);
   const setup = await resolveSetupToken(ctx, token);
   if (!setup) return Response.json({ error: "Invalid token" }, { status: 403 });
@@ -259,8 +255,6 @@ export const setupBegin: RouteHandler = async (ctx) => {
 };
 
 export const setupComplete: RouteHandler = async (ctx) => {
-  const limit = await limited(ctx);
-  if (limit) return limit;
   const { token, credential, cid } = await readJson(ctx);
   const setup = await resolveSetupToken(ctx, token);
   if (!setup) return Response.json({ error: "Invalid token" }, { status: 403 });
@@ -297,8 +291,8 @@ export const setupComplete: RouteHandler = async (ctx) => {
 // (credentialLive), or the master secret (the owner). Nothing an agent holds can
 // complete it.
 
-/** Who may approve: anyone authenticated, for an invite; for an action, the
- *  member whose agent asked, or the owner. */
+/** Who is approving: the owner (master secret) or the member whose passkey
+ *  this is. Invites take the owner; an action takes its member or the owner. */
 async function approverFrom(ctx: RouteContext, purpose: string, body: Record<string, any>): Promise<{ actor: string } | Response> {
   if (body.secret != null) {
     if (!ctx.env.MNEMION_SECRET || typeof body.secret !== "string" || !(await timingSafeEqual(body.secret, ctx.env.MNEMION_SECRET))) {
@@ -325,22 +319,19 @@ export const invitePage: RouteHandler = async (ctx) => {
 };
 
 export const inviteBegin: RouteHandler = async (ctx) => {
-  const limit = await limited(ctx);
-  if (limit) return limit;
   const info = await ctx.hive.getRegisterToken(ctx.params.token);
   if (!info || info.approved) return Response.json({ error: "Invalid or already-approved invite" }, { status: 404 });
   return beginAssertion(ctx, `invite:${ctx.params.token}`);
 };
 
 export const inviteComplete: RouteHandler = async (ctx) => {
-  const limit = await limited(ctx);
-  if (limit) return limit;
   const token = ctx.params.token;
   const info = await ctx.hive.getRegisterToken(token);
   if (!info || info.approved) return Response.json({ error: "Invalid or already-approved invite" }, { status: 404 });
   const who = await approverFrom(ctx, `invite:${token}`, await readJson(ctx));
   if (who instanceof Response) return who;
-  if (who.actor === info.member) return Response.json({ error: "A member can't approve their own invite" }, { status: 403 });
+  // Who joins the hive, and whose passkey gets bound, is the owner's decision.
+  if (who.actor !== OWNER_ACTOR) return Response.json({ error: "Only the owner can approve an invite" }, { status: 403 });
   const approved = await ctx.hive.approveRegisterToken(token);
   if (!approved) return Response.json({ error: "Invalid invite" }, { status: 404 });
   return Response.json({ ok: true, setupPath: `/setup#token=${encodeURIComponent(token)}` });
@@ -367,16 +358,12 @@ export const approvalPageRoute: RouteHandler = async (ctx) => {
 };
 
 export const approvalBegin: RouteHandler = async (ctx) => {
-  const limit = await limited(ctx);
-  if (limit) return limit;
   const req = await ctx.hive.getConsentRequest(ctx.params.id);
   if (!req || req.approved) return Response.json({ error: "Invalid or already-approved request" }, { status: 404 });
   return beginAssertion(ctx, `approve:${ctx.params.id}`);
 };
 
 export const approvalComplete: RouteHandler = async (ctx) => {
-  const limit = await limited(ctx);
-  if (limit) return limit;
   const id = ctx.params.id;
   const req = await ctx.hive.getConsentRequest(id);
   if (!req || req.approved) return Response.json({ error: "Invalid or already-approved request" }, { status: 404 });
@@ -418,8 +405,6 @@ export const loginPage: RouteHandler = async (ctx) => {
 };
 
 export const loginBegin: RouteHandler = async (ctx) => {
-  const limit = await limited(ctx);
-  if (limit) return limit;
   return beginAssertion(ctx, "login");
 };
 
@@ -430,8 +415,6 @@ function signedIn(ctx: RouteContext, cookie: string, returnTo: unknown): Respons
 }
 
 export const loginComplete: RouteHandler = async (ctx) => {
-  const limit = await limited(ctx);
-  if (limit) return limit;
   const body = await readJson(ctx);
   const who = await completeAssertion(ctx, "login", body);
   if (who instanceof Response) return who;
@@ -440,8 +423,6 @@ export const loginComplete: RouteHandler = async (ctx) => {
 };
 
 export const loginVerify: RouteHandler = async (ctx) => {
-  const limit = await limited(ctx);
-  if (limit) return limit;
   const { secret, returnTo } = await readJson(ctx);
   const actor = await actorForTypedSecret(ctx, secret);
   if (!actor) return Response.json({ error: "Invalid secret or code" }, { status: 401 });

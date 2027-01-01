@@ -93,7 +93,13 @@ else
   echo "Pinning WORKER_HOST=${WORKER_HOST_VALUE} in wrangler.toml..."
   if grep -q '^WORKER_HOST *=' wrangler.toml; then
     # portable in-place edit (BSD/GNU sed differ on -i)
-    sed "s|^WORKER_HOST *=.*|WORKER_HOST = \"${WORKER_HOST_VALUE}\"|" wrangler.toml > wrangler.toml.tmp && mv wrangler.toml.tmp wrangler.toml
+    # Only the production [vars] line: stop at the first section header after
+    # it, so [env.test.vars] keeps its own host.
+    awk -v host="${WORKER_HOST_VALUE}" '
+      /^\[/ { section = $0 }
+      section == "[vars]" && /^WORKER_HOST *=/ && !done { print "WORKER_HOST = \"" host "\""; done = 1; next }
+      { print }
+    ' wrangler.toml > wrangler.toml.tmp && mv wrangler.toml.tmp wrangler.toml
     echo "  Redeploying with the pinned host..."
     npx wrangler deploy >/dev/null 2>&1 && echo "  Done." || echo "  (redeploy skipped/failed — run 'npm run deploy' to apply)"
   fi

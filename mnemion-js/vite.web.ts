@@ -45,8 +45,12 @@ const attach = (
   proxyReq: { setHeader(name: string, value: string): void },
   req?: { headers?: Record<string, string | string[] | undefined> },
 ) => {
+  // The request must come from this dev server's own pages: a local Origin, or
+  // (for a same-origin GET, which carries no Origin) Sec-Fetch-Site: same-origin.
   const from = req?.headers?.origin;
-  if (typeof from === 'string' && !LOCAL_ORIGINS.has(from)) return;
+  const site = req?.headers?.['sec-fetch-site'];
+  const ours = typeof from === 'string' ? LOCAL_ORIGINS.has(from) : site === 'same-origin';
+  if (!ours) return;
   proxyReq.setHeader('origin', ORIGIN);
   if (REMOTE && SESSION) proxyReq.setHeader('cookie', `__session=${SESSION}`);
 };

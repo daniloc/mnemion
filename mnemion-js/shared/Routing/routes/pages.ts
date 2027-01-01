@@ -1,3 +1,4 @@
+import { readJsonBody } from "../../core/body";
 import { LIVE_SOCKET_PRINCIPAL_HEADER } from "../../core/constants";
 import type { RouteHandler } from "../router";
 import { TOOLS } from "../../../entities/Session/tools";
@@ -30,14 +31,25 @@ export const queryEntries: RouteHandler = async (ctx) => {
   });
 };
 
+const badRequest = (message: string) => Response.json({ error: true, message }, { status: 400 });
+
+/** An OAuth bearer's consent-gated write waits for a person, exactly like an MCP
+ *  agent's (hive.gateWrite is the same gate). Only a person in this site's own
+ *  pages (the cookie) or explicit dev mode writes without it. Returns the
+ *  response to send instead of writing, or null to proceed. */
+function heldForApproval(answerJson: string): Response | null {
+  const a = JSON.parse(answerJson);
+  if (a.pass) return null;
+  return Response.json(a, { status: a.error ? 400 : 202 });
+}
+
 export const mutateEntry: RouteHandler = async (ctx) => {
-  const body = await ctx.request.json() as { operation: string; data: Record<string, unknown> };
+  const body = await readJsonBody<{ operation?: string; data?: Record<string, unknown> }>(ctx.request);
+  if (!body?.operation || !body.data) return badRequest("Missing operation or data");
   const { operation, data } = body;
-  if (!operation || !data) {
-    return new Response(JSON.stringify({ error: true, message: "Missing operation or data" }), {
-      status: 400,
-      headers: { "Content-Type": "application/json" },
-    });
+  if (ctx.via === "bearer") {
+    const held = heldForApproval(await ctx.hive.gateWrite(ctx.actor, ctx.params.pattern, operation, JSON.stringify(data)));
+    if (held) return held;
   }
   const result = await ctx.hive.mutate(ctx.params.pattern, operation, JSON.stringify(data), ctx.actor);
   return new Response(result, {
@@ -47,9 +59,13 @@ export const mutateEntry: RouteHandler = async (ctx) => {
 
 /** POST {operations: [{pattern, operation?, data}, ...]} → one atomic batch (link/unlink shortcuts included). */
 export const batchMutate: RouteHandler = async (ctx) => {
-  const body = await ctx.request.json().catch(() => null) as { operations?: unknown } | null;
+  const body = await readJsonBody<{ operations?: unknown }>(ctx.request);
   if (!body || !Array.isArray(body.operations) || body.operations.length === 0) {
-    return Response.json({ error: true, message: "operations (a non-empty array) is required" }, { status: 400 });
+    return badRequest("operations (a non-empty array) is required");
+  }
+  if (ctx.via === "bearer") {
+    const held = heldForApproval(await ctx.hive.gateBatch(JSON.stringify(body.operations)));
+    if (held) return held;
   }
   // Item shape is judged in hive.batchMutate, the chokepoint MCP shares.
   const result = await ctx.hive.batchMutate(JSON.stringify(body.operations), ctx.actor);
@@ -57,12 +73,14 @@ export const batchMutate: RouteHandler = async (ctx) => {
 };
 
 export const evolveSchema: RouteHandler = async (ctx) => {
-  const body = await ctx.request.json() as { description: string; change: Record<string, unknown> };
-  if (!body.description || !body.change) {
-    return Response.json({ error: true, message: "Missing description or change" }, { status: 400 });
-  }
+  const body = await readJsonBody<{ description?: string; change?: Record<string, unknown> }>(ctx.request);
+  if (!body?.description || !body.change) return badRequest("Missing description or change");
   const proposed = JSON.parse(await ctx.hive.proposeChange(body.description, JSON.stringify(body.change)));
   if (proposed.error) return Response.json(proposed);
+  if (ctx.via === "bearer") {
+    const held = heldForApproval(await ctx.hive.gateChange(ctx.actor, proposed.change_id, null));
+    if (held) return held;
+  }
   const applied = JSON.parse(await ctx.hive.applyChange(proposed.change_id));
   return Response.json(applied);
 };
@@ -81,7 +99,7 @@ export const queryHistory: RouteHandler = async (ctx) => {
 
 /** POST {context, patterns?, limit?} → the prime response (charter, relevant entries, one-hop links). */
 export const primeContext: RouteHandler = async (ctx) => {
-  const body = await ctx.request.json().catch(() => null) as { context?: unknown; patterns?: unknown; limit?: unknown } | null;
+  const body = await readJsonBody<{ context?: unknown; patterns?: unknown; limit?: unknown }>(ctx.request);
   if (!body || typeof body.context !== "string" || !body.context.trim()) {
     return Response.json({ error: true, message: "context is required" }, { status: 400 });
   }
@@ -118,8 +136,8 @@ export const queryLabel: RouteHandler = async (ctx) => {
 // === Resolve API: proxy hive.resolve() for link fetching ===
 
 export const resolveUri: RouteHandler = async (ctx) => {
-  const body = await ctx.request.json() as { uri: string };
-  if (!body.uri) {
+  const body = await readJsonBody<{ uri?: string }>(ctx.request);
+  if (!body?.uri) {
     return Response.json({ error: true, message: "uri is required" }, { status: 400 });
   }
   const result = await ctx.hive.resolve(body.uri);
