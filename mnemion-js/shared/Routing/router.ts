@@ -50,6 +50,9 @@ export interface RouteContext {
   hive: DurableObjectStub<HiveDO>;
   /** The authenticated member for this request (owner sentinel by default). */
   actor: string;
+  /** When the credential behind `actor` was issued (unix seconds); 0 for
+   *  unauthenticated routes and dev auto-approve. */
+  issuedAt: number;
 }
 
 export type RouteHandler = (ctx: RouteContext) => Promise<Response>;
@@ -211,7 +214,19 @@ function b64urlDecode(s: string): string {
   return atob(b + "=".repeat((4 - (b.length % 4)) % 4));
 }
 
-export async function createSessionCookie(secret: string, host: string, kv: KVNamespace, actor: string = OWNER_ACTOR): Promise<string> {
+/** Who a request acts as, and when the credential that proves it was issued.
+ *  Every authenticated path produces one; `credentialLive` (credentials.ts)
+ *  decides per request whether it still works. */
+export interface Principal { actor: string; issuedAt: number }
+
+/** Unix seconds now — the issue time stamped on a new credential. */
+export function nowSeconds(): number {
+  return Math.floor(Date.now() / 1000);
+}
+
+// `actor` is required: a session always names the member who signed in. There
+// is no default, so no sign-in path can fall back to the owner by omission.
+export async function createSessionCookie(secret: string, host: string, kv: KVNamespace, actor: string): Promise<string> {
   const ts = Math.floor(Date.now() / 1000).toString();
   // Random per-session id: gives each session a distinct, signable identity
   // (two logins in the same second no longer collide) and an audit handle.
@@ -230,7 +245,7 @@ export async function createSessionCookie(secret: string, host: string, kv: KVNa
  * 4-part (ts.sid.epoch.sig → owner) format, so existing sessions aren't forced to
  * re-login on deploy. Pre-actor (2-part) cookies fail and re-login.
  */
-async function validateSession(request: Request, secret: string, kv: KVNamespace): Promise<string | null> {
+async function validateSession(request: Request, secret: string, kv: KVNamespace): Promise<Principal | null> {
   const cookie = request.headers.get("Cookie");
   if (!cookie) return null;
   const match = cookie.match(new RegExp(`${SESSION_COOKIE}=([^;]+)`));
@@ -253,9 +268,10 @@ async function validateSession(request: Request, secret: string, kv: KVNamespace
   if (!(await timingSafeEqual(sig, expected))) return null;
   // Revocation: reject cookies minted under a superseded epoch.
   if (epoch !== (await getSessionEpoch(kv))) return null;
-  if (!actorB64) return OWNER_ACTOR;
+  const issuedAt = parseInt(ts);
+  if (!actorB64) return { actor: OWNER_ACTOR, issuedAt };
   try {
-    return b64urlDecode(actorB64) || OWNER_ACTOR;
+    return { actor: b64urlDecode(actorB64) || OWNER_ACTOR, issuedAt };
   } catch {
     return null;
   }
@@ -268,7 +284,7 @@ async function validateSession(request: Request, secret: string, kv: KVNamespace
 interface OAuthHelpers {
   unwrapToken(token: string): Promise<{
     audience?: string | string[];
-    grant: { props?: { hiveId?: string; actor?: string } };
+    grant: { props?: { hiveId?: string; actor?: string; issuedAt?: number } };
   } | null>;
 }
 
@@ -303,8 +319,7 @@ async function validateBearer(
   request: Request,
   url: URL,
   env: Env,
-  hive: DurableObjectStub<HiveDO>,
-): Promise<string | null | undefined> {
+): Promise<Principal | null | undefined> {
   const header = request.headers.get("Authorization");
   if (!header?.startsWith("Bearer ")) return undefined;
   const provider = (env as Env & { OAUTH_PROVIDER?: OAuthHelpers }).OAUTH_PROVIDER;
@@ -318,13 +333,16 @@ async function validateBearer(
   if (!token) return null;
   const props = token.grant.props ?? {};
   if (props.hiveId !== HIVE_ID) return null;
-  if (token.audience) {
-    const auds = Array.isArray(token.audience) ? token.audience : [token.audience];
-    if (!auds.some((a) => audienceMatches(url, a))) return null;
-  }
-  const actor = props.actor || OWNER_ACTOR;
-  if (!(await hive.isMemberActive(actor))) return null;
-  return actor;
+  // A token must have been asked for this site's session plane by name (RFC 8707
+  // `resource`). One with no audience is good only at /mcp: that's what an MCP
+  // client's grant looks like, and letting it reach /api would let an agent skip
+  // the approvals /mcp requires. The native app asks for the site root.
+  const auds = token.audience == null ? [] : Array.isArray(token.audience) ? token.audience : [token.audience];
+  if (!auds.some((a) => audienceMatches(url, a))) return null;
+  // A grant from before issue times were recorded counts as issued at 0: it keeps
+  // working for a member who has been active all along and dies the moment they
+  // are suspended or re-activated, like every other credential.
+  return { actor: props.actor || OWNER_ACTOR, issuedAt: Number(props.issuedAt) || 0 };
 }
 
 // === Router ===
@@ -369,7 +387,7 @@ export function createRouter(routes: Route[]) {
 
       // Auth gate
       const auth = route.auth ?? Auth.NONE;
-      if (auth === Auth.DEV && env.MNEMION_SECRET) continue;
+      if (auth === Auth.DEV && !isDevAutoApprove(env)) continue;
       if (auth === Auth.CONFIGURED && !env.MNEMION_SECRET) continue;
       if (auth === Auth.SECRET) {
         if (!env.MNEMION_SECRET) continue;
@@ -391,7 +409,7 @@ export function createRouter(routes: Route[]) {
       // a silent fallback to the cookie or to dev auto-approve). Checked only on a
       // configured or explicit-dev instance; an unconfigured one stays closed below.
       const bearer = auth === Auth.SESSION && (env.MNEMION_SECRET || isDevAutoApprove(env))
-        ? await validateBearer(request, url, env, hive)
+        ? await validateBearer(request, url, env)
         : undefined;
       if (bearer === null) {
         return Response.json(
@@ -399,19 +417,22 @@ export function createRouter(routes: Route[]) {
           { status: 401, headers: { "WWW-Authenticate": `Bearer realm="${PRODUCT_NAME}", error="invalid_token"` } },
         );
       }
+      // The credential that proves who this is, when presented: checked once,
+      // below, against the member's current standing — the same rule for a
+      // cookie and a bearer, so neither outlives a suspension.
+      let principal: Principal | null = null;
       if (bearer) {
-        actor = bearer;
+        principal = bearer;
       } else if (auth === Auth.SESSION) {
         if (env.MNEMION_SECRET) {
-          const sessionActor = await validateSession(request, env.MNEMION_SECRET, env.OAUTH_KV);
-          if (!sessionActor) {
+          principal = await validateSession(request, env.MNEMION_SECRET, env.OAUTH_KV);
+          if (!principal) {
             const returnTo = encodeURIComponent(url.pathname + url.search);
             return new Response(null, {
               status: 302,
               headers: { Location: `/login?return=${returnTo}` },
             });
           }
-          actor = sessionActor;
         } else if (!isDevAutoApprove(env)) {
           // FAIL CLOSED. A missing MNEMION_SECRET used to mean "auto-approve as
           // owner" — so a secretless PRODUCTION deploy served every owner-only API
@@ -424,6 +445,29 @@ export function createRouter(routes: Route[]) {
           );
         }
         // else: no secret + DEV=true → dev auto-approve (actor stays the owner sentinel).
+      }
+      // Cross-site request forgery: a write authorized by ambient authority — the
+      // browser cookie, or dev auto-approve — must come from this site's own pages.
+      // Browsers always send Origin on a cross-origin (and same-origin) POST, so a
+      // POST whose Origin isn't this origin, or that isn't JSON, is refused. A
+      // bearer request carries its authority explicitly and isn't subject to this.
+      if (auth === Auth.SESSION && !bearer && request.method !== "GET" && request.method !== "HEAD") {
+        const sameOrigin = request.headers.get("Origin") === url.origin;
+        const json = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase() === "application/json";
+        if (!sameOrigin || !json) {
+          return Response.json({ error: true, message: "Cross-site request refused" }, { status: 403 });
+        }
+      }
+      if (principal) {
+        if (!(await hive.credentialLive(principal.actor, principal.issuedAt))) {
+          return bearer
+            ? Response.json(
+                { error: "invalid_token" },
+                { status: 401, headers: { "WWW-Authenticate": `Bearer realm="${PRODUCT_NAME}", error="invalid_token"` } },
+              )
+            : new Response(null, { status: 302, headers: { Location: `/login?return=${encodeURIComponent(url.pathname + url.search)}` } });
+        }
+        actor = principal.actor;
       }
 
       // Extract params
@@ -443,7 +487,7 @@ export function createRouter(routes: Route[]) {
       // omitted (it can carry tokens). Since this returns the 500 itself, the
       // outer handle() catch only fires for throws OUTSIDE routing.
       try {
-        return await route.handler({ request, url, env, params, hive, actor });
+        return await route.handler({ request, url, env, params, hive, actor, issuedAt: principal?.issuedAt ?? 0 });
       } catch (err) {
         logError("route.handler_threw", err, {
           method: request.method,

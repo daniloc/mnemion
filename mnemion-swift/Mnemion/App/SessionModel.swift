@@ -81,14 +81,26 @@ final class SessionModel {
     }
 
     func signOut() {
+        let ending = tokens
+        tokens = nil
         keychain.delete()
         phase = .signedOut
+        // Stop the old session before anything it had in flight can save a token
+        // back, then clear the item again in case a save landed in between.
+        Task { [keychain] in
+            await ending?.end()
+            keychain.delete()
+        }
     }
+
+    /// The live session's token store, so sign-out can end it.
+    private var tokens: TokenStore?
 
     private func makeStore(_ credentials: Credentials) -> PortfolioStore {
         let tokens = TokenStore(credentials: credentials, oauth: oauth, keychain: keychain) { [weak self] in
             Task { @MainActor in self?.sessionEnded() }
         }
+        self.tokens = tokens
         return PortfolioStore(client: HiveClient(baseURL: credentials.hiveURL, tokens: tokens), credentials: credentials)
     }
 

@@ -68,6 +68,12 @@ export function storePasskey(
   if (member == null) {
     db.exec("DELETE FROM _passkeys WHERE member IS NULL");
   } else {
+    // A member's working passkey is never replaced through an invite: the
+    // register hook refuses to mint one, and this refuses to bind one, so a
+    // passkey can't be swapped under another person's name even by a token that
+    // predates their current one. Dead rows (from before the member last became
+    // active) are cleared.
+    if (livePasskeyExists(db, member)) throw new Error(`"${member}" already has a passkey`);
     db.exec("DELETE FROM _passkeys WHERE member = ?", member);
   }
   db.exec(
@@ -135,10 +141,10 @@ export async function resolveTokenActor(db: DB, token: string, requiredScope: st
   const accessToken = await findAccessToken(db, token);
   if (!accessToken) return null;
   if (!scopeMatches(accessToken.scope, requiredScope)) return null;
-  const member: string | null = accessToken.member ?? null;
-  if (member != null && !isMemberActive(db, member)) return null;
+  const member: string = accessToken.member ?? OWNER_ACTOR;
+  if (!credentialLive(db, member, toUnix(accessToken.created_at))) return null;
   if (accessToken.single_use) consumeToken(db, accessToken.id);
-  return member ?? OWNER_ACTOR;
+  return member;
 }
 
 /** A member exists, is active, and not archived. The owner sentinel is always active. */
@@ -149,6 +155,53 @@ export function isMemberActive(db: DB, member: string): boolean {
     member
   ).toArray();
   return rows.length > 0;
+}
+
+// === Credential liveness: the one rule every credential obeys ===
+//
+// A credential is anything that lets a person act as a member: a passkey, an
+// access token, a browser session cookie, an OAuth grant, an open socket. Each
+// carries the moment it was issued. It works only while its member is active AND
+// it was issued at or after the member's active_since (set by the _members write
+// hook whenever they become active). So suspending, archiving, or re-activating a
+// member ends every credential they had at once, with no list of places to revoke
+// and nothing to remember when a new kind of credential is added: it just has to
+// say when it was issued. The owner sentinel is always live (the master secret
+// is its root of trust, rotated by `npm run setup`).
+
+/** Seconds since the epoch for a SQLite datetime / ISO string, or 0 if absent. */
+function toUnix(v: unknown): number {
+  if (v == null || v === "") return 0;
+  const s = String(v);
+  const iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s) ? s.replace(" ", "T") + "Z" : s;
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? Math.floor(t / 1000) : 0;
+}
+
+/** True if a credential for `member` issued at `issuedAt` (unix seconds) still works. */
+export function credentialLive(db: DB, member: string, issuedAt: number): boolean {
+  if (member === OWNER_ACTOR) return true;
+  const row = db.exec(
+    `SELECT active_since FROM "_members" WHERE label = ? AND status = 'active' AND archived_at IS NULL`,
+    member
+  ).toArray()[0] as any;
+  if (!row) return false;
+  return issuedAt >= toUnix(row.active_since);
+}
+
+/** The member holds a passkey registered since they last became active. */
+export function livePasskeyExists(db: DB, member: string): boolean {
+  const rows = db.exec(`SELECT created_at FROM _passkeys WHERE member = ?`, member).toArray() as any[];
+  return rows.some((r) => credentialLive(db, member, toUnix(r.created_at)));
+}
+
+/** The member a verified passkey authenticates as, or null if that credential no
+ *  longer works. A NULL member column is the owner's bootstrap credential. */
+export function passkeyActor(db: DB, credentialId: string): string | null {
+  const row = db.exec(`SELECT member, created_at FROM _passkeys WHERE credential_id = ?`, credentialId).toArray()[0] as any;
+  if (!row) return null;
+  const member: string = row.member ?? OWNER_ACTOR;
+  return credentialLive(db, member, toUnix(row.created_at)) ? member : null;
 }
 
 /**
@@ -227,21 +280,8 @@ export async function approveRegisterToken(db: DB, token: string): Promise<{ mem
   return { member: v.member };
 }
 
-/** Validate a token as a LOGIN credential — full-access (`*`) scope ONLY. A capability
- *  token (marketplace/read/upload/document/register) is deliberately distributed at
- *  LOWER privilege and must never redeem as an owner login; without this gate a
- *  marketplace-clone token or a shared `read:entry` link would escalate to full owner
- *  access via /authorize|/login. Mirrors `resolveTokenActor`'s scope check. */
-export async function validateAuthCode(db: DB, code: string): Promise<boolean> {
-  const t = await findAccessToken(db, code);
-  return t !== null && scopeMatches(t.scope, "*");
-}
-
-/** Validate and consume a single-use LOGIN token (browser auth) — full-access (`*`)
- *  scope ONLY, for the same reason as validateAuthCode. */
-export async function consumeAuthCode(db: DB, code: string): Promise<boolean> {
-  const accessToken = await findAccessToken(db, code);
-  if (!accessToken || !scopeMatches(accessToken.scope, "*")) return false;
-  if (accessToken.single_use) consumeToken(db, accessToken.id);
-  return true;
-}
+// A login code (a `*` token typed into the sign-in page) is just a credential
+// like any other: the sign-in routes resolve it with resolveTokenActor(code, "*"),
+// which yields the member it speaks for (or the owner for a member-less token)
+// and refuses one whose member is suspended or was re-activated since. There is
+// no boolean "is this a valid code" check that could forget to say WHO it is.

@@ -14,12 +14,13 @@
 // rides in data.facet.
 
 import { applyKernelRules, immutableFieldError, type KernelContext } from "./kernel";
-import { isInternalWriteProtected, isKernelPattern, isValidWriteTarget } from "./policy";
+import { isInternalWriteProtected, isKernelPattern, isValidWriteTarget, withoutRedacted } from "./policy";
 import { coerceFacetValue, FACET_VALIDATORS } from "./facet-values";
 import { getMemoryPolicy } from "./prime";
 import { resolveUnlink, endStateViolations, touch, type Touched } from "./relations";
 import { uri } from "../../shared/core/constants";
 import { quoteIdent } from "../../shared/core/sql";
+import { livePasskeyExists } from "../../shared/Auth/credentials";
 import { logError } from "../../shared/core/log";
 import { validateFieldValue, compareValues } from "./constraints";
 import { evaluateCompletion, type CompletionSpec } from "./completion";
@@ -473,6 +474,7 @@ export function query(
     let rows = ctx.db.exec(sql, ...bindings).toArray() as Record<string, unknown>[];
     if (computed.length) rows = withComputed(ctx.db, patternName, rows);
     if (projection) rows = rows.map((r) => Object.fromEntries(projection!.map((f) => [f, r[f]])));
+    rows = rows.map((r) => withoutRedacted(patternName, r));
     return JSON.stringify({ pattern: patternName, entries: rows, count: rows.length }, null, 2);
   } catch (err: any) {
     // See the count branch: generic message + log, never the raw SQLite error,
@@ -733,6 +735,7 @@ function mutateOne(ctx: DataContext, patternName: string, operation: string, dat
 
   // Kernel rules (immutable fields, create hooks)
   const kernelCtx: KernelContext = {
+    actor: ctx.actor,
     patternExists: (name) => ctx.patternExists(name),
     facetMeta: (pattern, facet) => ctx.facetMeta(pattern, facet),
     patternClass: (name) => ctx.patternClass(name),
@@ -742,6 +745,7 @@ function mutateOne(ctx: DataContext, patternName: string, operation: string, dat
         `SELECT 1 FROM "_members" WHERE label = ? AND status = 'active' AND archived_at IS NULL`,
         label
       ).toArray().length > 0,
+    hasLivePasskey: (label) => livePasskeyExists(ctx.db, label),
     entryField: (pattern, id, field) => {
       // pattern/field are interpolated (identifiers can't be bound); guard them.
       // Callers pass trusted literals, but validate as defense in depth.
@@ -1128,7 +1132,7 @@ export function search(ctx: DataContext, term: string, objectsJson: string, limi
           const val = (row as any)[f];
           return typeof val === "string" && val.toLowerCase().includes(term.toLowerCase());
         });
-        results.push({ pattern: objName, entry: row, matched_facets: matched });
+        results.push({ pattern: objName, entry: withoutRedacted(objName, row as Record<string, unknown>), matched_facets: matched });
       }
     } catch { /* table may not exist yet */ }
 

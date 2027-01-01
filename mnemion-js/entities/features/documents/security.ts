@@ -21,7 +21,7 @@ export const writePolicy: Record<string, KernelPolicy> = {
     consent: {
       condition: "on_expose",
       message:
-        "Making this document non-private serves its file over HTTP at /f/{id} (public = readable by anyone and edge-cached; unlisted = readable by anyone with an access token). Only proceed if the human approved publishing this file. Call mutate again with the same arguments to proceed.",
+        "Making this document non-private serves its file over HTTP at /f/{id} (public = readable by anyone and edge-cached; unlisted = readable by anyone with an access token). Only proceed if the human approved publishing this file.",
     },
     primeInclude: true, // document contents are searchable + recallable
   },

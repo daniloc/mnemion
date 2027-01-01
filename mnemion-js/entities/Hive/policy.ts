@@ -102,7 +102,7 @@ const CORE_KERNEL_WRITE_POLICY: Record<string, KernelPolicy> = {
     consent: {
       condition: "always",
       message:
-        "Adding a member grants another person standing access to this shared hive — everything in it becomes readable and writable by them. Only proceed if the human explicitly chose to share this hive with this person. Call mutate again with the same arguments to proceed.",
+        "Adding a member grants another person standing access to this shared hive — everything in it becomes readable and writable by them. Only proceed if the human explicitly chose to share this hive with this person.",
     },
   },
   _federation_hosts: {
@@ -110,7 +110,7 @@ const CORE_KERNEL_WRITE_POLICY: Record<string, KernelPolicy> = {
     consent: {
       condition: "always",
       message:
-        "Adding a federation host is a standing grant: resolve() will send this hive's access tokens to that host whenever it fetches a mnemion:// URI there. Only proceed if the human explicitly approved federating with this host. Call mutate again with the same arguments to proceed.",
+        "Adding a federation host is a standing grant: resolve() will send this hive's access tokens to that host whenever it fetches a mnemion:// URI there. Only proceed if the human explicitly approved federating with this host.",
     },
   },
   _shared: {
@@ -118,7 +118,7 @@ const CORE_KERNEL_WRITE_POLICY: Record<string, KernelPolicy> = {
     consent: {
       condition: "always",
       message:
-        "Sharing an entry publishes it over HTTP at /o/entry/{pattern}/{id} (public = readable by anyone and edge-cached; unlisted = readable by anyone with an access token). Only proceed if the human approved publishing this entry. Call mutate again with the same arguments to proceed.",
+        "Sharing an entry publishes it over HTTP at /o/entry/{pattern}/{id} (public = readable by anyone and edge-cached; unlisted = readable by anyone with an access token). Only proceed if the human approved publishing this entry.",
     },
   },
   _publications: {
@@ -126,7 +126,7 @@ const CORE_KERNEL_WRITE_POLICY: Record<string, KernelPolicy> = {
     consent: {
       condition: "always",
       message:
-        "A publication serves LIVE query results over HTTP at /p/{path} — every current and future entry the query matches (public = readable by anyone and edge-cached; unlisted = readable by anyone with an access token). Only proceed if the human explicitly approved publishing this data. Call mutate again with the same arguments to proceed.",
+        "A publication serves LIVE query results over HTTP at /p/{path} — every current and future entry the query matches (public = readable by anyone and edge-cached; unlisted = readable by anyone with an access token). Only proceed if the human explicitly approved publishing this data.",
     },
   },
   _system_docs: {
@@ -134,7 +134,7 @@ const CORE_KERNEL_WRITE_POLICY: Record<string, KernelPolicy> = {
     consent: {
       condition: "always",
       message:
-        "System docs affect all future agent sessions. Confirm this edit will make future runs more effective. Call mutate again with the same arguments to proceed.",
+        "System docs affect all future agent sessions. Confirm this edit will make future runs more effective.",
     },
   },
   // _documents → owned by the documents feature
@@ -153,12 +153,24 @@ const CORE_KERNEL_WRITE_POLICY: Record<string, KernelPolicy> = {
       // system-managed approved_at/consumed_at columns.
       condition: "on_broad_token",
       message:
-        "Minting this token grants portable, standing access to the hive (a `*` token is a full owner credential; a bare `read`/`write` token reads or writes a whole class). Only proceed if the human asked to create this credential. Call mutate again with the same arguments to proceed.",
+        "Minting this token grants portable, standing access to the hive (a `*` token is a full owner credential; a bare `read`/`write` token reads or writes a whole class). Only proceed if the human asked to create this credential.",
+    },
+  },
+
+  // Outputs are served at /o/{path}. Like every other surface that puts hive
+  // content on the open web, making one public or unlisted (or editing one that
+  // is) needs a person's approval; private outputs are free. New outputs default
+  // to private (kernel.ts).
+  _outputs: {
+    class: WriteClass.Consent,
+    consent: {
+      condition: "on_expose",
+      message:
+        "This output is served over HTTP at /o/{path} (public = readable by anyone and edge-cached; unlisted = readable by anyone with an access token).",
     },
   },
 
   // --- Open: agent-writable kernel patterns, no consent ---
-  _outputs: { class: WriteClass.Open },
   _inputs: { class: WriteClass.Open },
   _links: { class: WriteClass.Open },
   _charter: { class: WriteClass.Open },
@@ -312,6 +324,18 @@ export function seal<T extends Record<string, unknown> | null | undefined>(patte
   return out as T;
 }
 
+/** The owner read plane's sieve (query, search, prime, mutate responses): strips
+ *  `redact` columns, which never leave the DO for anyone, and keeps `secret`
+ *  columns, which are already digests. */
+export function withoutRedacted<T extends Record<string, unknown> | null | undefined>(pattern: string, row: T): T {
+  if (!row) return row;
+  const cols = SENSITIVE_COLUMNS[pattern]?.filter((c) => c.kind === "redact");
+  if (!cols?.length) return row;
+  const out: Record<string, unknown> = { ...row };
+  for (const c of cols) delete out[c.column];
+  return out as T;
+}
+
 /** seal a list of rows — the sanctioned form for any served path emitting many
  *  rows, so no caller hand-rolls `.map(seal)` and forgets the pattern arg. */
 export function sealAll(pattern: string, rows: Record<string, unknown>[]): Record<string, unknown>[] {
@@ -398,6 +422,9 @@ export function consentRoundTripRequired(
   pattern: string,
   operation: string | undefined,
   data: { visibility?: unknown; scope?: unknown } | null | undefined,
+  /** The row's current visibility, for an update that doesn't carry one. Unknown
+   *  (null) on an update without visibility is treated as exposed: fail closed. */
+  storedVisibility: string | null = null,
 ): boolean {
   const policy = consentPolicy(pattern);
   if (!policy) return false;
@@ -409,8 +436,12 @@ export function consentRoundTripRequired(
     // require the round-trip rather than assume private. create/update carry the
     // authoritative visibility, so gate on it.
     if (operation === "unarchive") return true;
-    const vis = data?.visibility;
-    return vis === "public" || vis === "unlisted";
+    // What the row will be visible as after this write: the supplied visibility,
+    // or — on an update that leaves it out — the stored one. Editing the content
+    // of something already public changes what the public sees, so it's exposure
+    // too, not just a visibility flip.
+    const vis = data?.visibility ?? (operation === "update" ? (storedVisibility ?? "public") : "private");
+    return vis !== "private";
   }
   if (policy.condition === "on_broad_token") {
     // unarchive carries no scope ({id} only) — can't tell, so gate (fail-closed).

@@ -20,7 +20,7 @@ export const writePolicy: Record<string, KernelPolicy> = {
     consent: {
       condition: "always",
       message:
-        "Creating a clipboard binds a validation contract to the target dataset pattern: every future create/update on that pattern must satisfy it, and an unsatisfiable rule would block all writes to a shared dataset. Only proceed if the human asked to govern this pattern. Call mutate again with the same arguments to proceed.",
+        "Creating a clipboard binds a validation contract to the target dataset pattern: every future create/update on that pattern must satisfy it, and an unsatisfiable rule would block all writes to a shared dataset. Only proceed if the human asked to govern this pattern.",
     },
   },
 };

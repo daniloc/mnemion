@@ -52,6 +52,13 @@ function dotPath(obj: unknown, path: string): unknown {
 }
 
 /** Resolve the left-hand side (before any pipes). */
+/** Request headers an ingress mapping can never read: credentials and the
+ *  platform's own connection metadata. */
+export const WITHHELD_INGRESS_HEADERS: readonly string[] = ["authorization", "proxy-authorization", "cookie"];
+export function isWithheldIngressHeader(lowerName: string): boolean {
+  return WITHHELD_INGRESS_HEADERS.includes(lowerName) || lowerName.startsWith("cf-") || lowerName === "x-real-ip";
+}
+
 function resolve(expr: string, ctx: TransformContext): unknown {
   // Quoted literal
   if ((expr.startsWith('"') && expr.endsWith('"')) || (expr.startsWith("'") && expr.endsWith("'"))) {
@@ -66,6 +73,9 @@ function resolve(expr: string, ctx: TransformContext): unknown {
     const name = expr.slice(8);
     // Case-insensitive header lookup
     const lower = name.toLowerCase();
+    // A poster's credentials never become entry data: a mapping can't copy the
+    // bearer token or cookie someone sent into a row others can read.
+    if (isWithheldIngressHeader(lower)) return undefined;
     for (const [k, v] of Object.entries(ctx.headers)) {
       if (k.toLowerCase() === lower) return v;
     }

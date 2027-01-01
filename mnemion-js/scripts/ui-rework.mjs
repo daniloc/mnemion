@@ -29,7 +29,7 @@ const config = next === "board"
   ? JSON.stringify({ title: "title", secondary: "notes", meta: "status" })
   : JSON.stringify({ title: "title", subtitle: "status", fields: ["notes"] });
 
-const r = await fetch(`${origin}/api/mutate/_access_tokens`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "create", data: { scope: "*", label: "ui-rework" } }) });
+const r = await fetch(`${origin}/api/mutate/_access_tokens`, { method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify({ operation: "create", data: { scope: "*", label: "ui-rework" } }) });
 const token = (await r.json()).entry.token;
 const transport = new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } });
 const client = new Client({ name: "ui-rework", version: "1.0.0" });

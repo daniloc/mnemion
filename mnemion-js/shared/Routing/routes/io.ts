@@ -2,37 +2,14 @@ import { type RouteHandler, type RouteContext, denyUnlessBearerScope, rateLimit,
 import { zipSync, strToU8 } from "fflate";
 import { extractionPlan, decodeText, capText } from "../../IO/extract";
 import { logWarn } from "../../core/log";
+import { readLimitedBody } from "../../core/body";
 
 const DOCUMENT_BYTES = 26_214_400; // 25 MB — mirrors data.LIMITS.DOCUMENT_BYTES
 
 // Cap request bodies before buffering, including chunked requests that omit
 // Content-Length. The downstream entry/facet limit is 1 MB.
 const MAX_TEXT_BODY = 4_194_304; // 4 MB
-export async function readLimitedBody(request: Request, maxBytes: number): Promise<ArrayBuffer | null> {
-  const length = request.headers.get("content-length");
-  if (length !== null && Number(length) > maxBytes) return null;
-  if (!request.body) return new ArrayBuffer(0);
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel().catch(() => {});
-      return null;
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes.buffer;
-}
+export { readLimitedBody };
 
 // === Shared entries: GET /o/entry/:pattern/:id ===
 
@@ -63,9 +40,11 @@ export const serveSharedEntry: RouteHandler = async (ctx) => {
     return new Response(null, { status: 304 });
   }
 
+  const inert = inertHeaders("application/json");
   return new Response(body, {
     headers: {
-      "Content-Type": "application/json",
+      ...inert.headers,
+      "Content-Type": inert.contentType,
       "ETag": etag,
       "Cache-Control": result.visibility === "public" ? "public, max-age=60" : "private, no-cache",
     },
@@ -86,22 +65,49 @@ export const serveSharedEntry: RouteHandler = async (ctx) => {
 // security headers from `inertHeaders(contentType)` below. A new served path
 // inherits inertness by routing through it.
 //
-// We classify the (parameter-stripped) base type into three buckets:
-//   - inert types (SAFE_SERVED_MIME) pass through as-is, served inline.
-//   - active/renderable types (ACTIVE_SERVED_MIME: text/html, xhtml, svg, xml)
-//     are kept inert. Default policy renders them under `Content-Security-Policy:
-//     sandbox` (the documented text/html egress feature). A serve path that is a
-//     file store (`/f`) instead passes `forceAttachment` so active types download
-//     rather than render — still safe, and the right default for a file.
-//   - anything else / missing is forced to text/plain.
+// The rule is SANDBOX BY DEFAULT. Every served response gets
+// `Content-Security-Policy: sandbox; default-src 'none'`, whatever its type, so
+// nothing served can run script with this origin's cookies: not text/html, not
+// SVG, not any of the XML dialects a browser will render (application/xml,
+// rss+xml, atom+xml, …), not a type nobody has thought of yet. There is no list
+// of "safe" types to get wrong. The one exception is PDF, which browsers render
+// in their own isolated viewer and which that viewer refuses to show under a
+// sandbox policy; it can't reach the page's origin either way.
+//
+// Separately, the Content-Type is passed through only if it's one we know, and
+// anything else is served as text/plain; and a file store (`/f`) also forces
+// anything a browser would render as a page to download.
 // `nosniff` rides on EVERY served response so the browser can't sniff a
 // text/plain (or octet-stream) body into HTML.
-const SAFE_SERVED_MIME = new Set([
+
+/** Types emitted as given. Anything else is served as text/plain. */
+const KNOWN_SERVED_MIME = new Set([
+  "text/plain",
+  "text/csv",
+  "text/markdown",
+  "text/html",
+  "text/xml",
+  "application/json",
+  "application/xml",
+  "application/xhtml+xml",
+  "application/rss+xml",
+  "application/atom+xml",
+  "application/pdf",
+  "image/svg+xml",
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+]);
+
+/** Types a browser shows as data, not as a page: fine to display inline from a
+ *  file store. Everything else downloads from `/f`. */
+const PASSIVE_INLINE_MIME = new Set([
   "text/plain",
   "text/csv",
   "text/markdown",
   "application/json",
-  "application/xml",
   "application/pdf",
   "image/png",
   "image/jpeg",
@@ -110,25 +116,15 @@ const SAFE_SERVED_MIME = new Set([
   "image/avif",
 ]);
 
-// Active/renderable types we make inert. `sandbox` (with no allow-tokens) treats
-// the response as a unique opaque origin: scripts don't run, forms are disabled,
-// and same-origin access (cookies, /api/*) is severed; `default-src 'none'` also
-// blocks every sub-resource so it can't beacon a secret out via
-// `<img src="//attacker/?leak">`. So agent-authored HTML/SVG renders for the
-// documented egress feature yet can't execute script or steal the owner's session.
-export const ACTIVE_SERVED_MIME = new Set([
-  "text/html",
-  "application/xhtml+xml",
-  "image/svg+xml",
-  "text/xml",
-]);
+/** The only types served without the sandbox policy, and why: see above. */
+export const UNSANDBOXED_SERVED_MIME: ReadonlySet<string> = new Set(["application/pdf"]);
 
-const SANDBOX_CSP = "sandbox; default-src 'none'";
+export const SANDBOX_CSP = "sandbox; default-src 'none'";
 
 export type InertHeaders = {
-  /** The Content-Type to actually emit (safe → original; unknown → text/plain). */
+  /** The Content-Type to actually emit (known → original; unknown → text/plain). */
   contentType: string;
-  /** Whether the classified base type is in the active/dangerous bucket. */
+  /** Whether the base type is one a browser renders as a page (not passive data). */
   active: boolean;
   /** The security headers every served response must carry. */
   headers: Record<string, string>;
@@ -137,30 +133,25 @@ export type InertHeaders = {
 /**
  * The single inertness decision for served egress. Given the raw, possibly
  * attacker-chosen Content-Type, return the Content-Type to emit plus the security
- * headers that neutralize it. Active types are sandboxed (CSP) and, when
- * `forceAttachment` is set (a file store like `/f`), also forced to download.
- * Every result carries `X-Content-Type-Options: nosniff`.
+ * headers that neutralize it. `csp` lets a path widen what the sandboxed
+ * document may load (an HTML publication's inline styles and images); it is
+ * always prefixed with the sandbox policy, never a replacement for it.
  */
 export function inertHeaders(
   rawContentType: string | null | undefined,
-  opts: { forceAttachment?: boolean } = {},
+  opts: { forceAttachment?: boolean; csp?: string } = {},
 ): InertHeaders {
   const base = String(rawContentType || "").split(";")[0].trim().toLowerCase();
+  const known = KNOWN_SERVED_MIME.has(base);
+  const contentType = known ? (rawContentType as string) : "text/plain; charset=utf-8";
+  const effective = known ? base : "text/plain";
+  const active = !PASSIVE_INLINE_MIME.has(effective);
   const headers: Record<string, string> = { "X-Content-Type-Options": "nosniff" };
-
-  if (SAFE_SERVED_MIME.has(base)) {
-    return { contentType: rawContentType as string, active: false, headers };
+  if (!UNSANDBOXED_SERVED_MIME.has(effective)) {
+    headers["Content-Security-Policy"] = opts.csp ? `${SANDBOX_CSP}; ${opts.csp}` : SANDBOX_CSP;
   }
-  if (ACTIVE_SERVED_MIME.has(base)) {
-    // Inert either way: a unique opaque origin via CSP sandbox, AND — for a file
-    // store — forced to download instead of render. Both are XSS-safe; attachment
-    // is the right default for a file, sandbox the right default for egress HTML.
-    headers["Content-Security-Policy"] = SANDBOX_CSP;
-    if (opts.forceAttachment) headers["Content-Disposition"] = "attachment";
-    return { contentType: rawContentType as string, active: true, headers };
-  }
-  // Unknown / missing → the safest default: inert plain text.
-  return { contentType: "text/plain; charset=utf-8", active: false, headers };
+  if (opts.forceAttachment && active) headers["Content-Disposition"] = "attachment";
+  return { contentType, active, headers };
 }
 
 export const serveOutput: RouteHandler = async (ctx) => {
@@ -210,13 +201,15 @@ export const serveOutput: RouteHandler = async (ctx) => {
 export const servePage: RouteHandler = async (ctx) => {
   const html = await ctx.hive.renderPublicPage(ctx.params.path);
   if (html == null) return new Response("Not found", { status: 404 });
-  return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=60" } });
+  const inert = inertHeaders("text/html; charset=utf-8", { csp: "style-src 'unsafe-inline'; img-src * data:; font-src *" });
+  return new Response(html, { headers: { ...inert.headers, "Content-Type": inert.contentType, "Cache-Control": "public, max-age=60" } });
 };
 
 export const servePageOg: RouteHandler = async (ctx) => {
   const svg = await ctx.hive.renderPageOgSvg(ctx.params.path);
   if (svg == null) return new Response("Not found", { status: 404 });
-  return new Response(svg, { headers: { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=300" } });
+  const inert = inertHeaders("image/svg+xml; charset=utf-8");
+  return new Response(svg, { headers: { ...inert.headers, "Content-Type": inert.contentType, "Cache-Control": "public, max-age=300" } });
 };
 
 // PNG OG card (rasterized from the SVG via resvg) — the robust unfurl image.
@@ -226,7 +219,8 @@ export const servePageOgPng: RouteHandler = async (ctx) => {
   try {
     const { svgToPng } = await import("../../IO/og-png");
     const png = await svgToPng(svg);
-    return new Response(png, { headers: { "Content-Type": "image/png", "Cache-Control": "public, max-age=300" } });
+    const inert = inertHeaders("image/png");
+    return new Response(png, { headers: { ...inert.headers, "Content-Type": inert.contentType, "Cache-Control": "public, max-age=300" } });
   } catch (e: any) {
     return new Response(`render error: ${e?.message ?? e}`, { status: 500 });
   }
@@ -259,25 +253,18 @@ export const servePublication: RouteHandler = async (ctx) => {
     return new Response(null, { status: 304 });
   }
 
-  // nosniff rides on every format (via the shared chokepoint); never let a text
-  // projection get sniffed into HTML.
+  // Every format goes through the same chokepoint, so every one is sandboxed:
+  // an RSS template is XML a browser will render, and that's no exception. An
+  // HTML publication's owner CSS and externally-embedded images are allowed to
+  // load inside the sandbox (a documented feature over already-public data).
+  const isHtml = typeof result.content_type === "string" && result.content_type.startsWith("text/html");
+  const inert = inertHeaders(result.content_type, isHtml ? { csp: "style-src 'unsafe-inline'; img-src *; font-src *" } : {});
   const headers: Record<string, string> = {
-    ...inertHeaders(result.content_type).headers,
-    "Content-Type": result.content_type,
+    ...inert.headers,
+    "Content-Type": inert.contentType,
     "ETag": etag,
     "Cache-Control": result.visibility === "public" ? "public, max-age=60" : "private, no-cache",
   };
-  // HTML publications carry owner-authored markup (template + css) served
-  // first-party. This CSP is the publication-specific shape: `default-src 'none'`
-  // blocks script, `style-src 'unsafe-inline'` + `img-src */font-src *` let the
-  // inline owner CSS and externally-embedded images render (a documented feature
-  // over already-public data), and `sandbox` is defense-in-depth same-origin
-  // isolation — even a parser breakout lands in a unique opaque origin with no
-  // cookie/same-origin/form access, so it can't reach the owner's session or /api.
-  if (typeof result.content_type === "string" && result.content_type.startsWith("text/html")) {
-    headers["Content-Security-Policy"] =
-      "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src *; font-src *";
-  }
 
   return new Response(result.body, { headers });
 };
@@ -333,6 +320,7 @@ export const receiveInput: RouteHandler = async (ctx) => {
 // === Upload: POST /upload/:token — capability URL ===
 
 export const upload: RouteHandler = async (ctx) => {
+  const rl = await rateLimit(ctx.env.RL_INGRESS, `upload:${clientIp(ctx)}`); if (rl) return rl;
   const bytes = await readLimitedBody(ctx.request, MAX_TEXT_BODY);
   if (!bytes) return Response.json({ error: true, message: "Body too large: exceeds the 4MB limit for this endpoint." }, { status: 413 });
   const content = new TextDecoder().decode(bytes);
@@ -350,6 +338,12 @@ export const uploadDocument: RouteHandler = async (ctx) => {
       { error: true, message: "File storage is not enabled on this instance (no R2 bucket bound)." },
       { status: 503 }
     );
+  }
+  const rl = await rateLimit(ctx.env.RL_INGRESS, `f:${clientIp(ctx)}`); if (rl) return rl;
+  // Check the ticket before reading or storing anything: a request without a
+  // live upload ticket costs no buffering and no storage write.
+  if (!(await ctx.hive.documentUploadOpen(ctx.params.token))) {
+    return Response.json({ error: true, message: "Invalid or already-used upload link." }, { status: 400 });
   }
   const body = await readLimitedBody(ctx.request, DOCUMENT_BYTES);
   if (!body) {
@@ -409,6 +403,8 @@ export const serveDocument: RouteHandler = async (ctx) => {
     return new Response("Not found", { status: 404 });
   }
 
+  // Private means served to nobody, whatever token someone still holds.
+  if (doc.visibility === "private") return new Response("Not found", { status: 404 });
   if (doc.visibility !== "public") {
     // Positive allow-list: serve without auth ONLY when explicitly public.
     if (!ctx.env.MNEMION_SECRET) {
@@ -437,7 +433,7 @@ export const serveDocument: RouteHandler = async (ctx) => {
   const inert = inertHeaders(doc.content_type || "application/octet-stream", { forceAttachment: true });
 
   // Sanitize the title for the Content-Disposition filename (no quotes/CR/LF).
-  const filename = String(doc.title || `document-${id}`).replace(/["\r\n]/g, "").slice(0, 200);
+  const filename = String(doc.title || `document-${id}`).replace(/["\\\r\n]/g, "").slice(0, 200);
   // Explicit ?download forces attachment; otherwise honor the inertness verdict
   // (active → attachment, safe → inline).
   const wantsAttachment = ctx.url.searchParams.get("download") != null || inert.active;

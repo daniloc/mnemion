@@ -23,6 +23,10 @@ concurrency:
 env:
   DEV: "true"
 
+# Read-only by default: no step needs to write to the repository.
+permissions:
+  contents: read
+
 defaults:
   run:
     working-directory: mnemion-js
@@ -36,9 +40,8 @@ jobs:
     # remote proxy session to the account, which is non-interactive in CI and so
     # needs an API token (Workers AI:Read + Vectorize:Edit + Workers Scripts:Edit +
     # Account Settings:Read) plus the account id. Absent these the pool can't start.
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    # The token is given only to the steps that open that session, never to
+    # `npm ci` (whose install scripts run third-party code) or the builds.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,6 +76,9 @@ jobs:
       # fragment) and src/pages (DOM lib). `npm run types` refreshes the generated
       # Env first so the check sees current bindings.
       - name: Typecheck
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           npm run types
           npm run typecheck
@@ -92,6 +98,9 @@ jobs:
       # including the totality oracles (policy / egress / context-capability /
       # tools-ssot / served-bearer-gating).
       - name: Test
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npm test
 
       # Boundary-oracle mutation ratchet: a totality oracle only protects the system
@@ -105,9 +114,14 @@ jobs:
       # via git.
       - name: Boundary oracle mutation ratchet
         if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.ref }}"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "$BASE_REF"
             node scripts/invariant-mutation-probe.mjs --changed FETCH_HEAD
           else
             node scripts/invariant-mutation-probe.mjs
@@ -117,6 +131,9 @@ jobs:
         run: npm run coherence:spec
 
       - name: Coherence test oracles
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npm run coherence:run
 
   mcp-smoke:
@@ -126,10 +143,8 @@ jobs:
     # AI + Vectorize bindings AT BOOT — even under SKIP_EMBED (which only stops the
     # worker from CALLING them), so it won't start without account auth. Give this
     # job the same credentials; the proxy session is cheap and SKIP_EMBED keeps
-    # actual AI/Vectorize usage at zero.
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    # actual AI/Vectorize usage at zero. As above, only the step that starts the
+    # worker gets the token.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -157,6 +172,9 @@ jobs:
       # through MCP, so it gets its own end-to-end check. Worker + smoke share
       # one shell so the backgrounded worker is reliably cleaned up.
       - name: MCP smoke
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           npx wrangler dev --var DEV:true --var DEV_SEED:true --var SKIP_EMBED:1 --port 4281 > /tmp/worker.log 2>&1 &
           WPID=$!

@@ -65,11 +65,57 @@ export function compareValues(op: string, a: unknown, b: unknown): boolean {
  *  worst-case work (the definition hook also bounds the pattern source length). */
 export const PATTERN_MAX_INPUT = 4096;
 
+/**
+ * Why a regex source is refused for constraint patterns, or null if it's fine.
+ * Constraint patterns run against input anyone can post, on the single hive, so
+ * the shapes that make JavaScript's backtracking engine take exponential time are
+ * refused outright: a quantified group that itself contains a quantifier or an
+ * alternation (`(a+)+`, `(a|aa)*`, `(\w+\s?)*`), and backreferences. What's left
+ * (character classes, anchors, flat quantifiers, optional or alternated literals
+ * that aren't repeated) covers the formats a clipboard checks: ids, codes, dates.
+ * Checked when the pattern is defined AND every time it runs, so a stored pattern
+ * from before this rule can't run either.
+ */
+export function regexShapeError(source: string): string | null {
+  if (/\\[1-9]|\\k</.test(source)) return "backreferences aren't allowed";
+  // One frame per open group: did it contain a quantifier or an alternation?
+  const stack: { risky: boolean }[] = [{ risky: false }];
+  let inClass = false;
+  for (let i = 0; i < source.length; i++) {
+    const c = source[i];
+    if (c === "\\") { i++; continue; }
+    if (inClass) { if (c === "]") inClass = false; continue; }
+    if (c === "[") { inClass = true; continue; }
+    const top = stack[stack.length - 1];
+    if (c === "(") { stack.push({ risky: false }); continue; }
+    if (c === "|") { top.risky = true; continue; }
+    const isQuant = c === "*" || c === "+" || c === "?" || c === "{";
+    if (c === ")") {
+      const group = stack.length > 1 ? stack.pop()! : { risky: false };
+      const next = source[i + 1];
+      // Repeated: *, +, or {m,n} allowing more than one. A trailing ? (zero or
+      // one) or {1} isn't repetition and can't backtrack exponentially.
+      const brace = next === "{" ? /^\{(\d+)(,(\d*))?\}/.exec(source.slice(i + 1)) : null;
+      const repeated = next === "*" || next === "+" ||
+        (brace != null && (brace[2] ? brace[3] === "" || Number(brace[3]) > 1 : Number(brace[1]) > 1));
+      const quantified = repeated || next === "?" || brace != null;
+      if (repeated && group.risky) return "a repeated group can't contain another repetition or an alternation";
+      if (group.risky || quantified) stack[stack.length - 1].risky = true;
+      continue;
+    }
+    // A `?` right after `(` starts a group modifier ((?:, (?=, (?<name>), not a quantifier.
+    if (isQuant && !(c === "?" && source[i - 1] === "(")) top.risky = true;
+  }
+  return null;
+}
+
 export const CONSTRAINT_RULES: Record<string, (value: unknown, param: unknown) => string | null> = {
   pattern: (value, param) => {
     const s = String(value);
     if (s.length > PATTERN_MAX_INPUT)
       return `is too long to validate against a pattern (max ${PATTERN_MAX_INPUT} characters)`;
+    const shape = regexShapeError(String(param));
+    if (shape) return `pattern /${param}/ can't be used: ${shape}`;
     let re: RegExp;
     try {
       re = new RegExp(String(param));

@@ -2110,7 +2110,12 @@ async function bootWith(state: DurableObjectState, bookmark: () => string, trace
   patch(state, "blockConcurrencyWhile", { value: (fn: () => Promise<unknown>) => { const p = Promise.resolve().then(fn); pending.push(p); return p; } });
   patch(state, "abort", { value: () => { trace.events.push("abort"); } });
   // /ws broadcasts: one fake socket records every message the instance sends.
-  patch(state, "getWebSockets", { value: () => [{ send: (m: string) => { (trace.sent ??= []).push(m); } }] });
+  // It is the owner's socket, opened under a live credential.
+  patch(state, "getWebSockets", { value: () => [{
+    send: (m: string) => { (trace.sent ??= []).push(m); },
+    deserializeAttachment: () => ({ actor: "owner", issuedAt: 0 }),
+    close: () => {},
+  }] });
   trace.unpatch = () => {
     for (const [o, k, d] of saved.reverse()) {
       if (d) Object.defineProperty(o, k, d); else delete o[k];

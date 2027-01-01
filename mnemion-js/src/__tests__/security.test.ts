@@ -24,7 +24,7 @@ describe("exfil: kernel entries can't be individually shared", () => {
     })));
     // refused at propose-time validation
     expect(r.error ?? !!r.message).toBeTruthy();
-    expect(JSON.stringify(r)).toContain("cannot be shared");
+    expect(JSON.stringify(r)).toMatch(/cannot be shared|kernel pattern/);
   });
 });
 
@@ -221,24 +221,24 @@ describe("read boundary: one trusted flag gates kernel access for read AND write
 
 // A capability token (marketplace/read/upload/document) is deliberately distributed at
 // LOWER privilege — handed to a remote agent in a clone URL, shared via an unlisted link.
-// The interactive login path (consumeAuthCode/validateAuthCode, behind /authorize +
-// /login) must NEVER accept one as an owner credential, or a leaked capability token
-// escalates to full hive access. Only a full-access (*) token (or the master secret) logs in.
-describe("login-credential scope: only a full-access (*) token redeems as an owner login", () => {
+// The interactive login path (/authorize + /login) resolves a typed code with
+// resolveTokenActor(code, "*"): it must NEVER accept one as a login, or a leaked
+// capability token escalates to full hive access. A full-access (*) token logs in as
+// the member it speaks for (the owner for a member-less one), never as anyone else.
+describe("login-credential scope: only a full-access (*) token redeems as a login", () => {
   it("a capability-scoped token is REFUSED as a login", async () => {
     const store = getStore();
     const made = JSON.parse(await store.mutate("_access_tokens", "create", JSON.stringify({ scope: "marketplace" })));
     const raw = made.entry?.token ?? made._once?.token;
     expect(raw, "minting should return the raw token once").toBeTruthy();
-    expect(await store.consumeAuthCode(raw)).toBe(false);
-    expect(await store.validateAuthCode(raw)).toBe(false);
+    expect(await store.resolveTokenActor(raw, "*")).toBeNull();
   });
-  it("a full-access (*) token is accepted as a login", async () => {
+  it("a full-access (*) token is accepted as a login, as the member it speaks for", async () => {
     const store = getStore();
     const made = JSON.parse(await store.mutate("_access_tokens", "create", JSON.stringify({ scope: "*" })));
     const raw = made.entry?.token ?? made._once?.token;
     expect(raw).toBeTruthy();
-    expect(await store.validateAuthCode(raw)).toBe(true);
+    expect(await store.resolveTokenActor(raw, "*")).toBe("owner");
   });
 });
 

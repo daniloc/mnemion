@@ -29,6 +29,20 @@ export interface StoredPasskey {
 
 // === Server-side WebAuthn operations ===
 
+/** True if the browser reported the ceremony as running inside a frame from
+ *  another origin. The pages refuse framing, and this refuses the ceremony too,
+ *  so a passkey approval can't be collected by a page the person can't see. */
+function crossOriginCeremony(clientDataJSON: string | undefined): boolean {
+  if (!clientDataJSON) return true;
+  try {
+    const b64 = clientDataJSON.replace(/-/g, "+").replace(/_/g, "/");
+    const json = JSON.parse(atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)));
+    return json.crossOrigin === true;
+  } catch {
+    return true;
+  }
+}
+
 function getRpID(request: Request): string {
   return new URL(request.url).hostname;
 }
@@ -68,6 +82,9 @@ export async function completeRegistration(
 ): Promise<StoredPasskey> {
   const rpID = getRpID(request);
   const origin = getOrigin(request);
+  if (crossOriginCeremony(response?.response?.clientDataJSON)) {
+    throw new Error("Registration must happen on this site, not inside another page");
+  }
 
   const verification = await verifyRegistrationResponse({
     response,
@@ -129,8 +146,8 @@ export async function completeAuthentication(
   // Select the registered credential the assertion was made with. Returning
   // which one verified lets the caller resolve the member (actor) behind it.
   const list = Array.isArray(stored) ? stored : [stored];
-  const matched = list.find((s) => s.credential_id === response.id) ?? null;
-  if (!matched) {
+  const matched = list.find((s) => s.credential_id === response?.id) ?? null;
+  if (!matched || crossOriginCeremony(response?.response?.clientDataJSON)) {
     return { verified: false, newCounter: 0, credentialId: null };
   }
   stored = matched;
@@ -170,184 +187,4 @@ export async function completeAuthentication(
     newCounter: verification.authenticationInfo?.newCounter ?? stored.counter,
     credentialId: stored.credential_id,
   };
-}
-
-// === HTML pages ===
-
-/** Passkey registration page. Shown at /setup?token=SECRET */
-export function setupPage(token: string): string {
-  return `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${PRODUCT_NAME} — Setup</title>
-  <style>
-    body { font-family: system-ui, sans-serif; max-width: 400px; margin: 80px auto; padding: 0 20px; }
-    h1 { font-size: 1.4em; }
-    p { color: #555; line-height: 1.5; }
-    button { display: block; width: 100%; padding: 12px; margin: 8px 0; font-size: 1em;
-      border: 1px solid #111; border-radius: 6px; cursor: pointer; background: #111; color: #fff; }
-    button:hover { background: #333; }
-    button:disabled { background: #999; border-color: #999; cursor: default; }
-    #status { margin-top: 12px; }
-    .ok { color: #080; }
-    .err { color: #c00; }
-  </style>
-</head>
-<body>
-  <h1>${PRODUCT_NAME}</h1>
-  <p>Register a passkey to sign in with biometrics instead of a password.</p>
-  <button id="register">Register passkey</button>
-  <div id="status"></div>
-  <script type="module">
-    import { startRegistration } from 'https://esm.sh/@simplewebauthn/browser@13';
-
-    const status = document.getElementById('status');
-    const btn = document.getElementById('register');
-    const token = ${JSON.stringify(token)};
-
-    btn.addEventListener('click', async () => {
-      btn.disabled = true;
-      status.textContent = '';
-      try {
-        const beginRes = await fetch('/setup/begin', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token }),
-        });
-        if (!beginRes.ok) {
-          throw new Error((await beginRes.json()).error || 'Failed to start registration');
-        }
-        const { options, cid } = await beginRes.json();
-
-        const credential = await startRegistration({ optionsJSON: options });
-
-        const completeRes = await fetch('/setup/complete', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token, credential, cid }),
-        });
-        const result = await completeRes.json();
-        if (result.ok) {
-          status.innerHTML = '<span class="ok">Passkey registered. You can close this page.</span>';
-        } else {
-          throw new Error(result.error || 'Verification failed');
-        }
-      } catch (err) {
-        // Use textContent, not innerHTML — err.message can originate from a
-        // server-supplied error string and must not be rendered as markup.
-        const span = document.createElement('span');
-        span.className = 'err';
-        span.textContent = err.message || 'Registration failed';
-        status.replaceChildren(span);
-        btn.disabled = false;
-      }
-    });
-  </script>
-</body>
-</html>`;
-}
-
-/** Login page — passkey-first with secret fallback */
-export function passkeyLoginPage(authStateId: string, clientLine = ""): string {
-  return `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${PRODUCT_NAME}</title>
-  <style>
-    body { font-family: system-ui, sans-serif; max-width: 400px; margin: 80px auto; padding: 0 20px; }
-    h1 { font-size: 1.4em; }
-    button { display: block; width: 100%; padding: 12px; margin: 8px 0; font-size: 1em;
-      border: 1px solid #111; border-radius: 6px; cursor: pointer; background: #111; color: #fff; }
-    button:hover { background: #333; }
-    button:disabled { background: #999; border-color: #999; cursor: default; }
-    input { display: block; width: 100%; padding: 10px; margin: 8px 0; font-size: 1em;
-      border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; }
-    .divider { text-align: center; color: #999; margin: 16px 0; font-size: 0.9em; }
-    #secret-form { display: none; }
-    #toggle { background: none; color: #555; border: none; text-decoration: underline;
-      cursor: pointer; font-size: 0.9em; padding: 4px; width: auto; display: inline; }
-    #error { color: #c00; margin-top: 8px; }
-  </style>
-</head>
-<body>
-  <h1>${PRODUCT_NAME}</h1>
-  ${clientLine}
-  <button id="passkey-btn">Sign in with passkey</button>
-  <div class="divider">or</div>
-  <button id="toggle">Use master secret instead</button>
-  <form id="secret-form">
-    <input type="password" id="secret" placeholder="Master secret or one-time code" />
-    <button type="submit">Sign in</button>
-  </form>
-  <div id="error"></div>
-  <script type="module">
-    import { startAuthentication } from 'https://esm.sh/@simplewebauthn/browser@13';
-
-    const authStateId = ${JSON.stringify(authStateId)};
-    const errorEl = document.getElementById('error');
-    const passkeyBtn = document.getElementById('passkey-btn');
-    const toggle = document.getElementById('toggle');
-    const secretForm = document.getElementById('secret-form');
-
-    // Passkey auth
-    passkeyBtn.addEventListener('click', async () => {
-      passkeyBtn.disabled = true;
-      errorEl.textContent = '';
-      try {
-        const beginRes = await fetch('/auth/passkey/begin', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ authStateId }),
-        });
-        if (!beginRes.ok) throw new Error('Failed to start authentication');
-        const options = await beginRes.json();
-
-        const assertion = await startAuthentication({ optionsJSON: options });
-
-        const completeRes = await fetch('/auth/passkey/complete', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ authStateId, assertion }),
-        });
-        const result = await completeRes.json();
-        if (result.redirectTo) {
-          window.location.href = result.redirectTo;
-        } else {
-          throw new Error(result.error || 'Authentication failed');
-        }
-      } catch (err) {
-        errorEl.textContent = err.message || 'Passkey authentication failed';
-        passkeyBtn.disabled = false;
-      }
-    });
-
-    // Toggle secret form
-    toggle.addEventListener('click', () => {
-      secretForm.style.display = secretForm.style.display === 'none' ? 'block' : 'none';
-      toggle.style.display = 'none';
-    });
-
-    // Secret auth (fallback)
-    secretForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const secret = document.getElementById('secret').value;
-      const res = await fetch('/auth/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ authStateId, secret }),
-      });
-      const result = await res.json();
-      if (result.redirectTo) {
-        window.location.href = result.redirectTo;
-      } else {
-        errorEl.textContent = result.error || 'Authentication failed';
-      }
-    });
-  </script>
-</body>
-</html>`;
 }

@@ -1,5 +1,5 @@
 // Publications: declarative outbound projections rendered from live data.
-// Also: the durable consent round-trip (checkAndArmConsent) that gates them.
+// Also: the durable consent request (requestConsent / approveConsentRequest) that gates them.
 
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, it, expect } from "vitest";
@@ -257,27 +257,41 @@ describe("resolvePublication", () => {
     expect(result.visibility).toBe("unlisted");
   });
 
-  it("survives session churn: consent arms durably, confirms on re-issue, consumes on use", async () => {
+  it("consent waits for a person: an agent's repeat never approves, only the approval route does", async () => {
     const store = getStore();
-    const key = "consent:_publications:create:{\"path\":\"x\"}";
+    const key = "owner|consent:_publications:create:{\"path\":\"x\"}";
+    const req = { actor: "owner", pattern: "_publications", operation: "create", message: "publish", detail: "{}" };
 
-    // First call arms and refuses — the confirmation_required leg
-    expect(await store.checkAndArmConsent(key)).toBe(false);
-    // Re-issue (any session — state lives in the DO, not SessionDO memory) confirms
-    expect(await store.checkAndArmConsent(key)).toBe(true);
-    // Consumed on use: a third call starts a fresh round-trip
-    expect(await store.checkAndArmConsent(key)).toBe(false);
+    // The first call opens a request and returns where a person approves it.
+    const first = await store.requestConsent(key, req);
+    expect(first.approved).toBe(false);
+    const url = (first as any).approve_url as string;
+    expect(url).toMatch(/\/approve\/[0-9a-f]{32}$/);
+    // Repeating the call (from any session) does NOT approve it: same request.
+    const again = await store.requestConsent(key, req);
+    expect(again).toEqual(first);
+    const id = url.split("/").pop()!;
+    expect((await store.getConsentRequest(id))?.approved).toBe(false);
 
-    // Distinct keys don't cross-confirm
-    expect(await store.checkAndArmConsent("consent:other")).toBe(false);
+    // Only the approval route's call approves; the next identical call spends it.
+    expect(await store.approveConsentRequest(id, "owner")).toBe(true);
+    expect((await store.requestConsent(key, req)).approved).toBe(true);
+    // Spent: a further call opens a fresh request.
+    expect((await store.requestConsent(key, req)).approved).toBe(false);
 
-    // Expired arms don't confirm
+    // Distinct keys never cross-approve.
+    expect((await store.requestConsent("owner|consent:other", req)).approved).toBe(false);
+
+    // Expired requests neither show nor approve.
     await runInDurableObject(store, async (_i, state) => {
-      state.storage.sql.exec(
-        `UPDATE _pending_consent SET expires_at = datetime('now', '-1 minute') WHERE key = ?`, key
-      );
+      state.storage.sql.exec(`UPDATE _pending_consent SET expires_at = datetime('now', '-1 minute')`);
     });
-    expect(await store.checkAndArmConsent(key)).toBe(false);
+    const expired = ((await store.requestConsent(key, req)) as any).approve_url.split("/").pop();
+    await runInDurableObject(store, async (_i, state) => {
+      state.storage.sql.exec(`UPDATE _pending_consent SET expires_at = datetime('now', '-1 minute')`);
+    });
+    expect(await store.getConsentRequest(expired)).toBeNull();
+    expect(await store.approveConsentRequest(expired, "owner")).toBe(false);
   });
 
   it("returns found:false for unknown paths and tracks updated_at for caching", async () => {

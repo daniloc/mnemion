@@ -142,6 +142,9 @@ public struct OAuthClient: Sendable {
             .init(name: "state", value: state),
             .init(name: "code_challenge", value: pkce.challenge),
             .init(name: "code_challenge_method", value: "S256"),
+            // RFC 8707: bind the grant to this hive's session plane (/api, /ws,
+            // /export). The server refuses a token with no audience there.
+            .init(name: "resource", value: Self.resource(for: hive)),
         ]
         return AuthorizationRequest(url: comps.url!, hiveURL: hive, clientID: clientID, state: state, pkce: pkce)
     }
@@ -160,6 +163,7 @@ public struct OAuthClient: Sendable {
             "redirect_uri": configuration.redirectURI.absoluteString,
             "client_id": request.clientID,
             "code_verifier": request.pkce.verifier,
+            "resource": Self.resource(for: request.hiveURL),
         ], previousRefreshToken: nil)
     }
 
@@ -171,7 +175,18 @@ public struct OAuthClient: Sendable {
             "grant_type": "refresh_token",
             "refresh_token": refreshToken,
             "client_id": credentials.clientID,
+            "resource": Self.resource(for: credentials.hiveURL),
         ], previousRefreshToken: refreshToken)
+    }
+
+    /// The resource indicator the app asks for: the hive's origin, which covers
+    /// every session route.
+    static func resource(for hive: URL) -> String {
+        var comps = URLComponents(url: hive, resolvingAgainstBaseURL: false)
+        comps?.path = "/"
+        comps?.query = nil
+        comps?.fragment = nil
+        return comps?.url?.absoluteString ?? hive.absoluteString
     }
 
     private func tokenRequest(hive: URL, clientID: String, form: [String: String], previousRefreshToken: String?) async throws -> Credentials {

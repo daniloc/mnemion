@@ -8,7 +8,7 @@ title: "HTTP I/O"
 
 ## Egress: `_outputs`
 
-Create an entry in `_outputs` to serve content at a public URL.
+Create an entry in `_outputs` to serve content at a stable URL. New outputs are private (served to nobody); making one public or unlisted, or editing one that already is, needs a person to approve it (see "Approval" below).
 
 ```
 mutate _outputs create { "path": "hello", "content": "<h1>Hello</h1>", "mime_type": "text/html" }
@@ -20,7 +20,7 @@ The content is now available at `GET /o/hello`.
 - `path` (required) — URL path segment (no leading slash). Must be unique among active entries.
 - `content` (required) — the response body
 - `mime_type` — Content-Type header (default: `text/plain`)
-- `visibility` — `public` (default) or `private`. Private outputs require a valid auth code as bearer token.
+- `visibility` — `private` (default, not served), `unlisted` (requires a bearer token with `read:output:{path}` scope), or `public`.
 
 ### Updating content
 `mutate _outputs update { "id": 1, "version": 0, "content": "new content" }`
@@ -44,7 +44,7 @@ mutate _publications create {
 
 The projection is now served at `GET /p/now`, re-derived from current entries on every request (edge-cached ~60s when public).
 
-**Publishing requires explicit human approval** — creating a publication serves every current AND future entry the query matches. The mutate call requires a confirmation round-trip.
+**Publishing requires a person's approval** — creating a publication serves every current AND future entry the query matches. The first mutate call returns `approval_required` with an `approve_url`; the person opens it and confirms with their passkey, then you call again with the same arguments.
 
 ### Facets
 - `path` (required) — URL path segment, unique among active publications
@@ -130,7 +130,7 @@ The mapping value is a JSON object where keys are target facet names and values 
 **Resolvers** (left side of pipe):
 - `data.title` — dot-path into the JSON body
 - `$body` — the raw POST body as a string
-- `$header.X-Name` — request header (case-insensitive)
+- `$header.X-Name` — request header (case-insensitive). `Authorization`, `Cookie`, `Proxy-Authorization` and the platform's `CF-*` headers are never readable: a poster's credentials can't become entry data.
 - `$query.param` — query parameter from the URL
 - `$now` — current ISO 8601 timestamp
 - `"literal"` — a quoted literal string
@@ -157,3 +157,11 @@ Archiving an `_outputs`, `_inputs`, or `_publications` entry frees its path for 
 - **Publications**: now pages, RSS feeds from any pattern, public reading lists, knowledge bases, dashboards — anything that should track live data
 - **Egress**: static content, badge endpoints, hand-built pages
 - **Ingress**: GitHub webhooks, form submissions, IoT data, inter-service messaging
+
+## Approval
+
+Actions that put hive content on the web, grant standing access, or change what every future agent reads are approved by a person, not by the agent. The first call returns `approval_required` and an `approve_url`. Give the person the link: they see exactly what will happen and confirm with their passkey (or the master secret). When they say it's approved, repeat the call with exactly the same arguments; it goes through once. Repeating the call before they approve only returns the same link. Requests expire after an hour.
+
+## Served content
+
+Everything served from `/o`, `/p`, `/f` and `/page` runs under a sandbox policy: HTML, SVG and XML render, but no script runs and nothing reaches this site's cookies. PDF is the one exception, since browsers show it in their own isolated viewer. Types the server doesn't recognise are served as plain text.

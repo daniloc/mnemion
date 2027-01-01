@@ -4,7 +4,7 @@
   "private": true,
   "license": "MIT",
   "scripts": {
-    "build:pages": "vite build --config vite.fragment.ts",
+    "build:pages": "vite build --config vite.fragment.ts && vite build --config vite.webauthn.ts",
     "build:web": "vite build --config vite.web.ts",
     "preview:render": "vite dev --config vite.preview.ts --open /render-preview.html",
     "dev": "concurrently -k -n worker,app -c blue,green \"npm:dev:worker\" \"npm:dev:app\"",
@@ -49,6 +49,7 @@
     "@cloudflare/vitest-plugin": "^1.4.7",
     "@cloudflare/workers-types": "^4.20260615.1",
     "@posthog/coherence": "^1.18.0",
+    "@simplewebauthn/browser": "13.3.0",
     "@types/node": "^25.9.3",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",

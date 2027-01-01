@@ -23,7 +23,10 @@
 // ONLY TYPES from this file, so the compose back-edge is type-only (no runtime
 // cycle), and mergeDisjoint throws if a feature shadows a CORE pattern's hook.
 
-import { isKernelPattern, isValidWriteTarget } from "./policy";
+import { isKernelPattern, isValidWriteTarget, consentPolicy } from "./policy";
+
+/** The visibilities an exposure-gated pattern (outputs, documents, pages) may hold. */
+const EXPOSURE_VISIBILITIES = ["private", "unlisted", "public"];
 import { validateViewSpec, DEFAULT_VIEW_TYPE } from "../../shared/core/view-palette";
 import { checkLinkWrite, revalidateLink, parseEntryRef, type RelationsContext } from "./relations";
 import { computedNames } from "./computed";
@@ -31,6 +34,8 @@ import { FEATURES } from "../features";
 import { composeOnCreate, composeOnWrite, composeImmutable } from "../features/compose";
 
 export interface KernelContext {
+  /** The member making this write (the owner sentinel for owner and internal writes). */
+  actor: string;
   patternExists(name: string): boolean;
   facetMeta(pattern: string, facet: string): { type: string; options?: string[] } | null;
   /** A pattern's class — "dataset" (structured records) or "knowledge" (default).
@@ -39,6 +44,9 @@ export interface KernelContext {
   entryExists(pattern: string, id: number): boolean;
   /** An active, non-archived member with this label exists in the roster. */
   memberActive(label: string): boolean;
+  /** The member already holds a passkey that still works (registered since they
+   *  last became active). */
+  hasLivePasskey(label: string): boolean;
   /** Read one column of one entry — used to resolve a row's existing values when
    *  a partial update doesn't carry them (e.g. a _views config edit that omits
    *  the target pattern). Returns null if the row/column is absent. */
@@ -70,6 +78,10 @@ const CORE_IMMUTABLE: Record<string, ImmutableRule> = {
   _access_tokens: {
     fields: ["approved_at", "consumed_at"],
     message: "approved_at and consumed_at are system-managed (passkey approval / single-use consumption) and cannot be set via mutate.",
+  },
+  _members: {
+    fields: ["active_since"],
+    message: "active_since is system-managed: it is set when a member becomes active, and every credential issued before it stops working.",
   },
 };
 
@@ -146,6 +158,17 @@ const CORE_ON_CREATE: Record<string, CreateHook> = {
       if (!ctx.memberActive(member))
         return { error: true, message: `A token's "member" must be an active roster member; "${member}" is not in the roster.` };
     }
+    // A token speaks for the member who minted it. Only the owner may mint a token
+    // for someone else (an invite names the invitee) or a member-less one (which
+    // resolves to the owner). A member's own tokens are always theirs, so a member
+    // can never make writes read as another person's. Register tokens are exempt
+    // from the first half: they name the invitee, and the register rules below
+    // refuse any member who already holds a live passkey.
+    if (ctx.actor !== "owner") {
+      if (data.member == null && scope !== "register") data.member = ctx.actor;
+      else if (data.member !== ctx.actor && scope !== "register")
+        return { error: true, message: `A token you mint is attributed to you ("${ctx.actor}"); only the owner can mint a token for another member.` };
+    }
 
     // Scope-specific validation
     if (scope === "upload" || scope.startsWith("upload:")) {
@@ -196,6 +219,10 @@ const CORE_ON_CREATE: Record<string, CreateHook> = {
         return { error: true, message: "document constraints require document_id" };
       if (!ctx.entryExists("_documents", c.document_id as number))
         return { error: true, message: `Document ${c.document_id} not found` };
+      // A document's bytes are written once (documents.ts refuses a second
+      // upload too): no new ticket for a document that already has its file.
+      if (ctx.entryField("_documents", c.document_id as number, "stored_at"))
+        return { error: true, message: `Document ${c.document_id} already has its file. Create a new document to store another.` };
       data.constraints = JSON.stringify({ document_id: c.document_id });
       data.expires_at = data.expires_at || new Date(Date.now() + 15 * 60_000).toISOString();
       data.single_use = 1;
@@ -227,6 +254,13 @@ const CORE_ON_CREATE: Record<string, CreateHook> = {
       // is the consent-gated act; the token just attaches a credential to it).
       if (!ctx.memberActive(member))
         return { error: true, message: `register scope requires an existing active member; "${member}" is not in the roster. Create the member first, then mint the invite.` };
+      // An invite only ever gives a passkey to a member who has none. A member
+      // who already holds a working passkey can't be re-invited: that would let
+      // whoever approves the invite register their own authenticator under
+      // someone else's name. To reset a lost passkey, suspend the member and
+      // re-activate them (which ends every old credential), then invite them.
+      if (ctx.hasLivePasskey(member))
+        return { error: true, message: `"${member}" already has a passkey. To reset it, suspend the member, set them active again (this ends all their old credentials), then mint a new invite.` };
       data.member = member;
       data.constraints = JSON.stringify({ member });
       data.single_use = 1;
@@ -272,7 +306,7 @@ const CORE_ON_CREATE: Record<string, CreateHook> = {
   _outputs(data) {
     if (!data.path) return { error: true, message: "path is required for _outputs" };
     data.mime_type = data.mime_type || "text/plain";
-    const vis = (data.visibility as string) || "public";
+    const vis = (data.visibility as string) || "private";
     if (!["public", "unlisted", "private"].includes(vis))
       return { error: true, message: `Invalid visibility "${vis}". Use "public", "unlisted", or "private".` };
     data.visibility = vis;
@@ -435,7 +469,7 @@ const CORE_ON_WRITE: Record<string, WriteHook> = {
   // _members create-time validation (reserve "owner", enum status) is in ON_CREATE; this
   // ON_WRITE re-validates on UPDATE too — otherwise a trusted update could set role:"owner"
   // (the reservation is create-only) or an invalid status, bypassing the create checks.
-  _members(data) {
+  _members(data, operation, ctx) {
     if (data.role !== undefined) {
       if (!["owner", "member"].includes(data.role as string))
         return { error: true, message: `Invalid role "${data.role}". Use "member" ("owner" is reserved).` };
@@ -444,6 +478,15 @@ const CORE_ON_WRITE: Record<string, WriteHook> = {
     }
     if (data.status !== undefined && !["active", "suspended"].includes(data.status as string))
       return { error: true, message: `Invalid status "${data.status}". Use "active" or "suspended".` };
+    // Becoming active starts a fresh credential window: every passkey, token,
+    // cookie, OAuth grant and socket issued before active_since stops working
+    // (credentialLive in shared/Auth/credentials.ts). So re-activating a suspended
+    // or archived member never revives their old credentials; they need a new invite.
+    const stored = typeof data.id === "number" ? ctx.entryField("_members", data.id as number, "status") : null;
+    const becomesActive =
+      operation === "unarchive" ||
+      (operation === "update" && data.status === "active" && stored !== "active");
+    if (becomesActive) data.active_since = new Date().toISOString().replace("T", " ").slice(0, 19);
     return data;
   },
 
@@ -722,6 +765,14 @@ export function applyKernelRules(
   // create. The create hook can add/transform fields (e.g. _access_tokens sets
   // expires_at), so ON_WRITE must see the *post-create* data. If ON_CREATE errors,
   // short-circuit and never reach ON_WRITE.
+  // Every pattern whose exposure is consent-gated speaks the same three
+  // visibilities, on every write, so no value outside them can slip past the
+  // gate (which only recognises "private" as not exposed) or the serve paths.
+  if (consentPolicy(pattern)?.condition === "on_expose" && "visibility" in data) {
+    if (!EXPOSURE_VISIBILITIES.includes(data.visibility as string))
+      return { error: true, message: `Invalid visibility "${String(data.visibility)}". Use "private", "unlisted", or "public".` };
+  }
+
   let working = data;
   if (operation === "create" && ON_CREATE[pattern]) {
     const created = ON_CREATE[pattern](working, ctx);

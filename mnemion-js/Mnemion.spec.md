@@ -62,6 +62,18 @@ Cloudflare Worker entry: an OAuth-wrapped MCP server whose one declarative route
 - invite complete: A client request enters the invite complete route.
   handler: inviteComplete
   trust: served-untrusted
+- approval page: A person opens the page that asks them to approve an action an agent requested.
+  handler: approvalPageRoute
+  trust: served-untrusted
+- approval begin: A person starts the passkey ceremony that approves an agent's requested action.
+  handler: approvalBegin
+  trust: served-untrusted
+- approval complete: A person approves an agent's requested action with a passkey or the master secret.
+  handler: approvalComplete
+  trust: served-untrusted
+- webauthn script: A browser loads the passkey helper script the sign-in pages use.
+  handler: webauthnScript
+  trust: served-untrusted
 - login page: A client request enters the login page route.
   handler: loginPage
   trust: served-untrusted

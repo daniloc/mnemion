@@ -12,6 +12,10 @@
 // defined once.
 
 import type { Env } from "../Routing/router";
+import { readLimitedText } from "../core/body";
+
+/** The most a web adapter reads from one fetched response. */
+const WEB_BODY_BYTES = 5_000_000;
 import { isBlockedFederationHost } from "../../entities/Hive/kernel";
 
 // === Types ===
@@ -221,10 +225,10 @@ async function fetchBlueskyThread(rawUrl: string, _env: Env): Promise<{ content:
   });
 
   if (!response.ok) {
-    throw new Error(`Bluesky API returned ${response.status}: ${await response.text()}`);
+    throw new Error(`Bluesky API returned ${response.status}`);
   }
 
-  const data = await response.json() as any;
+  const data = JSON.parse(await readLimitedText(response, WEB_BODY_BYTES)) as any;
   const content = flattenThread(data.thread, depth);
 
   return {
@@ -387,11 +391,11 @@ async function fetchViaMarkdown(rawUrl: string, env: Env): Promise<{ content: st
   });
 
   if (!response.ok) {
-    const body = await response.text();
+    const body = await readLimitedText(response, 4096).catch(() => "");
     throw new Error(`Browser Rendering API returned ${response.status}: ${body}`);
   }
 
-  const data = await response.json() as any;
+  const data = JSON.parse(await readLimitedText(response, WEB_BODY_BYTES)) as any;
   // The API returns { success: true, result: { markdown: "..." } } or similar
   const content = data.result?.markdown || data.result || data.markdown || "";
 

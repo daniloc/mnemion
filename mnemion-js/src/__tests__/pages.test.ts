@@ -136,6 +136,11 @@ describe("_pages publish consent (on_expose)", () => {
   it("gates going public, not ordinary edits", () => {
     expect(consentRoundTripRequired("_pages", "update", { visibility: "public" })).toBe(true);
     expect(consentRoundTripRequired("_pages", "update", { visibility: "private" })).toBe(false);
-    expect(consentRoundTripRequired("_pages", "update", { blocks: "[]" })).toBe(false);
+    // An edit that leaves visibility out is judged by the stored one: editing a
+    // private page is free, editing a public one changes what the public sees,
+    // and an unknown stored visibility fails closed.
+    expect(consentRoundTripRequired("_pages", "update", { blocks: "[]" }, "private")).toBe(false);
+    expect(consentRoundTripRequired("_pages", "update", { blocks: "[]" }, "public")).toBe(true);
+    expect(consentRoundTripRequired("_pages", "update", { blocks: "[]" }, null)).toBe(true);
   });
 });

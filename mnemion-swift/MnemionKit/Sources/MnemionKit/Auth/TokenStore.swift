@@ -9,6 +9,10 @@ public actor TokenStore {
     private let oauth: OAuthClient
     private let keychain: KeychainStore
     private let onSignedOut: @Sendable () -> Void
+    /// Set once the person signs out. A refresh that was in flight then finishes
+    /// into nothing: it never saves its result, so signing out can't be undone
+    /// by a response that arrives a moment later.
+    private var ended = false
 
     public init(credentials: Credentials, oauth: OAuthClient, keychain: KeychainStore, onSignedOut: @escaping @Sendable () -> Void) {
         self.credentials = credentials
@@ -19,8 +23,15 @@ public actor TokenStore {
 
     public var current: Credentials { credentials }
 
+    /// End this session: no token is handed out or saved after this.
+    public func end() {
+        ended = true
+        refreshing?.cancel()
+    }
+
     /// A token good for at least the next minute.
     public func accessToken() async throws -> String {
+        if ended { throw AuthError.signedOut }
         if credentials.expiresAt.timeIntervalSinceNow > 60 { return credentials.accessToken }
         return try await refresh().accessToken
     }
@@ -32,6 +43,7 @@ public actor TokenStore {
     }
 
     private func refresh() async throws -> Credentials {
+        if ended { throw AuthError.signedOut }
         if let refreshing { return try await refreshing.value }
         // Another surface (the share extension, an App Intent, the app itself)
         // may have rotated the shared item since we loaded it; adopt its grant
@@ -45,6 +57,7 @@ public actor TokenStore {
         defer { refreshing = nil }
         do {
             let fresh = try await task.value
+            guard !ended else { throw AuthError.signedOut }
             credentials = fresh
             try? keychain.save(fresh)
             return fresh

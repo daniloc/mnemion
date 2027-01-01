@@ -18,7 +18,7 @@ export const writePolicy: Record<string, KernelPolicy> = {
     consent: {
       condition: "on_expose",
       message:
-        "Making this page public serves it over HTTP at /page/{path} — anyone with the link can read it, including the data its blocks pull from the hive. Only proceed if the human approved publishing this page. Call mutate again with the same arguments to proceed.",
+        "Making this page public serves it over HTTP at /page/{path} — anyone with the link can read it, including the data its blocks pull from the hive. Only proceed if the human approved publishing this page.",
     },
   },
 };

@@ -40,7 +40,8 @@ describe("_documents create", () => {
     const r = await createDoc(getStore(), { title: "Report" });
     expect(r.error).toBeUndefined();
     expect(r.entry.visibility).toBe("private");
-    expect(r.entry.r2_key).toBeNull();
+    // r2_key is redact-classified: it never leaves the hive, not even to the owner.
+    expect("r2_key" in r.entry).toBe(false);
     expect(r.upload_token).toBeDefined();
     expect(r.upload_token.length).toBe(32);
     expect(r.upload_url).toContain(`/f/${r.upload_token}`);

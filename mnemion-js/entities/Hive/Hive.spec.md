@@ -536,3 +536,126 @@ The single per-user Durable Object that owns all SQLite data and funnels every a
   via: set_computed
   because: A total two conversations keep in step by hand loses one of their updates; deriving it from the entries each conversation creates is right under any interleaving.
   kinds: none
+- token attribution: A token a member mints speaks for that member; only the owner mints a token for someone else or a member-less one.
+  over: full-access and capability mints by a member with no member named, naming another member, and by the owner naming a member
+  via: token attribution
+  because: Attribution is only worth reading if no member can make their writes read as another person's or the owner's.
+  crossing: agent-mcp -> owner-trusted
+  entrances: none
+  kinds: credential, identity
+  checklist: capability-authorization declared as token attribution
+  checklist: revalidated-permission dismissed: the token's member is fixed at mint and judged live per use by credential liveness
+  checklist: message-authenticity dismissed: minting is a local write, not a signed message
+  checklist: encrypted-storage dismissed: the token is stored as a digest under born-hashed secrets
+  checklist: key-rotation-compatibility dismissed: attribution doesn't change when tokens rotate; a new token is a new mint
+  checklist: separation-of-duties declared as token attribution
+  checklist: canonical-encoding dismissed: member labels are compared exactly
+  checklist: identity-continuity declared as token attribution
+- consent needs a person: A consent-gated agent action happens only after a person approves that exact call with a passkey or the master secret.
+  over: an agent's first and repeated calls, a wrong and a right master secret at the approval route, and the approval page's description of the call
+  via: consent needs a person
+  because: An agent can be steered by text it reads, so the actions that grant access or publish data must be approved by something an agent can't produce.
+  crossing: agent-mcp -> owner-trusted
+  entrances: none
+  kinds: credential, state
+  checklist: capability-authorization declared as consent needs a person
+  checklist: revalidated-permission declared as consent needs a person
+  checklist: message-authenticity dismissed: approval is a WebAuthn or constant-time secret check, not a signed message between services
+  checklist: encrypted-storage dismissed: a request stores the call's description, no secret
+  checklist: key-rotation-compatibility dismissed: requests expire within an hour; nothing carries over a rotation
+  checklist: separation-of-duties declared as consent needs a person
+  checklist: legal-state-succession declared as consent needs a person
+  checklist: supersession-safety dismissed: a request is bound to one exact call and spent once
+  checklist: worker-fencing dismissed: one hive serializes every request and approval
+  checklist: commit-ordered-effects dismissed: the gated write runs only on the call after approval
+  checklist: resumption-coverage dismissed: an expired request is simply opened again by the next call
+- exposure gate totality: Every pattern that serves content on the open web needs a person's approval to become public or unlisted, to be edited while it is, or to be unarchived, and no other visibility value exists.
+  over: outputs, documents and pages, each created with and without a visibility, edited while private, public or unknown, unarchived, and written with an unknown visibility
+  via: exposure gate totality
+  because: Putting hive content on the open web is the same decision whichever pattern serves it and whether it's a new entry or an edit to a public one.
+  crossing: agent-mcp -> public-egress
+  entrances: none
+  kinds: output
+  checklist: destination-confinement declared as exposure gate totality
+  checklist: redaction dismissed: this rule decides whether content is exposed; sealing decides what leaves
+  checklist: commit-ordered-effects dismissed: the gate decides before the write runs
+  checklist: circuit-breaker-policy dismissed: no remote service is called
+  checklist: declared-target-coverage declared as exposure gate totality
+- schema evolution skips kernel: No schema change type can change a kernel pattern's structure or doctrine.
+  over: set_doctrine, add_facet and set_options aimed at kernel patterns, at propose and at apply
+  via: schema evolution skips kernel
+  because: Kernel structure and doctrine guide every future agent and are the system's to define; a per-change-type check is one more place to forget.
+  crossing: agent-mcp -> owner-trusted
+  entrances: none
+  kinds: storage
+  checklist: scoped-reads dismissed: this rule governs schema writes
+  checklist: encrypted-storage dismissed: no data is encrypted
+  checklist: key-rotation-compatibility dismissed: no keys are involved
+  checklist: input-validation declared as schema evolution skips kernel
+  checklist: revision-preservation dismissed: schema history is kept by the change log, unaffected
+  checklist: commit-ordered-effects dismissed: the refusal happens before any write
+  checklist: durable-dispatch-intent dismissed: schema changes are synchronous
+  checklist: declared-target-coverage declared as schema evolution skips kernel
+  checklist: completion-evidence dismissed: a refused change returns an error and writes nothing
+- ingress withholds credentials: An ingress mapping can never copy a poster's credentials into an entry.
+  over: header reads of authorization, proxy-authorization, cookie and platform headers, beside an ordinary custom header
+  via: ingress withholds credentials
+  because: A poster's credentials must never end up in a row other people can read.
+  crossing: served-untrusted -> storage
+  entrances: receive input
+  kinds: read
+  checklist: scoped-reads dismissed: this rule limits what a mapping can read from a request, not which rows a reader sees
+  checklist: redaction declared as ingress withholds credentials
+- federation token stays on its origin: A federation token is sent only to the origin it was given for, under /o/.
+  over: dot-segment, encoded and nested paths, and a redirect from an allow-listed host to another allow-listed host
+  via: federation token stays on its origin
+  because: A token is a grant from one peer for its outputs; it must not reach another route or another host.
+  crossing: owner-trusted -> federated
+  entrances: none
+  kinds: output, message
+  checklist: destination-confinement declared as federation token stays on its origin
+  checklist: redaction dismissed: the token is withheld, not redacted
+  checklist: commit-ordered-effects dismissed: resolve writes nothing
+  checklist: circuit-breaker-policy dismissed: a failed peer returns an error to the caller; no breaker is promised
+  checklist: declared-target-coverage declared as federation token stays on its origin
+  checklist: message-authenticity dismissed: the peer's answer is data for the agent, not a trusted message
+  checklist: input-validation declared as federation token stays on its origin
+  checklist: retry-recognition dismissed: resolve does not retry
+  checklist: duplicate-suppression dismissed: resolve is a read
+  checklist: keyed-ordering dismissed: resolve is a read
+  checklist: acknowledgment-barrier dismissed: resolve is a read
+  checklist: retry-classification dismissed: resolve does not retry
+- constraint patterns stay linear: A constraint pattern that could make matching take exponential time is refused when defined and when run.
+  over: nested-repetition, alternation-under-repetition and backreference patterns, and ordinary format patterns
+  via: constraint patterns stay linear
+  because: Constraint patterns run against input anyone can post, on the one hive every request shares.
+  crossing: served-untrusted -> storage
+  entrances: receive input
+  kinds: budget
+  checklist: bounded-admission dismissed: the public routes' rate limits are separate
+  checklist: fair-admission dismissed: admission fairness is separate
+  checklist: rate-budget dismissed: request rates are covered by the rate-limit bindings
+  checklist: memory-budget dismissed: input length is capped separately at 4096 characters
+  checklist: execution-budget declared as constraint patterns stay linear
+  checklist: circuit-breaker-policy dismissed: no remote service is involved
+- briefing carries no entry text: The MCP briefing names recently changed entries but never carries their contents.
+  over: the session briefing after a write whose text reads like an instruction
+  via: briefing carries no entry text
+  because: Server instructions are trusted by agents; hive content may have been written by anyone with write or ingress access.
+  crossing: served-untrusted -> agent-mcp
+  entrances: none
+  kinds: output
+  checklist: destination-confinement declared as briefing carries no entry text
+  checklist: redaction declared as briefing carries no entry text
+  checklist: commit-ordered-effects dismissed: the briefing is read-only
+  checklist: circuit-breaker-policy dismissed: no remote service is called
+  checklist: declared-target-coverage dismissed: there is one briefing
+- redacted columns never leave: A redact-classified column never leaves the hive, on the owner's read plane as on every other.
+  over: query, search and mutate responses for a document with stored bytes
+  via: redacted columns never leave
+  because: Redact means the column has no reader outside the hive, whichever read path is asking.
+  crossing: storage -> public-egress
+  entrances: none
+  kinds: read
+  checklist: scoped-reads dismissed: every owner read is in scope; this rule removes a column, not rows
+  checklist: redaction declared as redacted columns never leave
