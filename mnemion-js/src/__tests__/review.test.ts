@@ -49,9 +49,11 @@ async function charter(store: Store, key: string, value: string) {
   await entry(store, "_charter", { key, value });
 }
 
+/** Sets a timestamp `days` before the review's fixed clock (WED_NOON), not the wall clock,
+ *  so the test reads the same whatever day it runs. */
 async function backdate(store: Store, table: string, id: number, column: string, days: number) {
   await runInDurableObject(store, async (_instance, state) => {
-    state.storage.sql.exec(`UPDATE "${table}" SET "${column}" = datetime('now', '-${days} days') WHERE id = ?`, id);
+    state.storage.sql.exec(`UPDATE "${table}" SET "${column}" = datetime(?, '-${days} days') WHERE id = ?`, WED_NOON.toISOString(), id);
   });
 }
 
