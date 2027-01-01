@@ -401,7 +401,7 @@ npm run dev                                        # then, in another terminal:
 npm run import-hive                                # loads it into the local hive
 ```
 
-**Node ≥22.18** is required for `coherence`; Wrangler also needs Node 22. If your default is older, use a version manager (`nvm use 22`) for `deploy`/`types`/`dev:worker`/`coherence:*`.
+**Node ≥22.18** is required for `coherence`; Wrangler needs Node 22.19 or newer. If your default is older, use a version manager (`nvm use 22`) for `deploy`/`types`/`dev:worker`/`coherence:*`.
 
 ### Agent-authored views (hyperdesk)
 
