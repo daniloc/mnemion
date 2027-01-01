@@ -531,3 +531,8 @@ The single per-user Durable Object that owns all SQLite data and funnels every a
   via: facet declarations
   because: Every reader that decided for itself whether a value was a day or whether a status was closed decided differently; a declaration that is true of every stored value is the only home that cannot drift.
   kinds: none
+- computed facets derive, never store: A pattern's computed facets (rollups across a relation and formulas, declared once with set_computed) are evaluated on every trusted read from the rows and active links as they are now; no column, row or cache stores their values, and no schema change may strand one.
+  over: set_computed declarations (names colliding with stored facets, unknown relations, unknown functions, formulas naming non-numeric or later facets, null clears), query rows with and without a projection, sorting by a computed facet, entry reads after archiving a linked entry, the schema and index projections, drop_facet, retire_relation and add_facet against a declared computed facet, and _views naming and totalling one
+  via: set_computed
+  because: A total two conversations keep in step by hand loses one of their updates; deriving it from the entries each conversation creates is right under any interleaving.
+  kinds: none

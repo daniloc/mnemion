@@ -368,6 +368,9 @@ body { background: var(--paper); font-family: var(--sans); color: var(--ink); -w
 .dt-id { font-family: var(--mono); font-size: 11px; color: var(--ink-3); white-space: nowrap; width: 1%; }
 .dtable th.dt-num, .dtable td.dt-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fv-num { font-variant-numeric: tabular-nums; }
+.dtable th.dt-sort { cursor: pointer; user-select: none; }
+.dtable th.dt-sort:hover { color: var(--ink); }
+.dtable tfoot td { border-top: 1px solid var(--line-strong); border-bottom: none; color: var(--ink); font-weight: 600; }
 
 /* === Pages (block compositions / dashboards) === */
 .pages-nav .pat-name::before { content: "▤ "; color: var(--ink-3); font-size: 11px; }

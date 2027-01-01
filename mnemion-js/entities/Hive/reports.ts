@@ -13,6 +13,7 @@
 // instance) and `patternClass`/`errorJson` (already-bound helpers) — are injected
 // as functions so this module never reaches back into `this`. The DO keeps thin
 // RPC wrappers with identical signatures; this holds the logic.
+import type { ComputedDef } from "./computed";
 import { uri } from "../../shared/core/constants";
 import { quoteIdent } from "../../shared/core/sql";
 import { parseDbDate, getMemoryPolicy } from "./prime";
@@ -52,6 +53,8 @@ export interface IndexPatternEntry {
   doctrine: string;
   pattern_class?: "knowledge" | "dataset";
   memory_policy?: Record<string, unknown> | null;
+  /** Read-time derived facets (rollups + formulas), in evaluation order. */
+  computed?: ComputedDef[];
   unavailable?: string;
   facets: IndexFacetEntry[];
   entry_count: number;
@@ -77,7 +80,7 @@ export interface IndexFacetEntry {
  *  to the evolution previewer (which mutates a copy to show a proposed change). */
 export function getCurrentIndex(ctx: ReportsContext): StoreIndex {
   const meta = ctx.db.exec("SELECT * FROM _meta WHERE id = 1").one() as any;
-  const objects = ctx.db.exec("SELECT name, description, doctrine, memory_policy, pattern_class FROM _objects WHERE archived_at IS NULL ORDER BY name").toArray() as any[];
+  const objects = ctx.db.exec("SELECT name, description, doctrine, memory_policy, pattern_class, computed FROM _objects WHERE archived_at IS NULL ORDER BY name").toArray() as any[];
   const allFields = ctx.db.exec("SELECT * FROM _fields ORDER BY object_name, id").toArray() as any[];
   const charterRows = ctx.db.exec(
     `SELECT "key", "value" FROM "_charter" WHERE archived_at IS NULL ORDER BY id`
@@ -111,12 +114,17 @@ export function getCurrentIndex(ctx: ReportsContext): StoreIndex {
       if (o.memory_policy) {
         try { memoryPolicy = JSON.parse(o.memory_policy); } catch { /* malformed — omit */ }
       }
+      let computed: ComputedDef[] = [];
+      if (o.computed) {
+        try { const c = JSON.parse(o.computed); if (Array.isArray(c)) computed = c; } catch { /* malformed — omit */ }
+      }
       return {
         name: o.name,
         description: o.description,
         doctrine: o.doctrine || "",
         ...(o.pattern_class === "dataset" ? { pattern_class: "dataset" as const } : {}),
         ...(memoryPolicy ? { memory_policy: memoryPolicy } : {}),
+        ...(computed.length ? { computed } : {}),
         facets: facetsByPattern.get(o.name) || [],
         entry_count: 0,
         latest_activity: null,

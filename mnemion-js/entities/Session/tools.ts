@@ -105,7 +105,7 @@ Federation: use this to help the user access content on other hives.
     name: "propose_change",
     description: `Use this to help the user evolve the structure of their hive. Propose a structural change — validates and returns a preview without committing.
 
-Supports: create_pattern (with facets), add_facet (to existing pattern), drop_facet (remove a facet and its data), set_sharing (entry-level HTTP visibility), set_options (also sets which options END an item via closed), set_resolution (a datetime facet holds calendar days only: pattern_name + facet + resolution "day"), set_doctrine, set_memory_policy, set_class, set_facet_format (how a facet's value renders in the web app — pass facet + format), archive_pattern (refused while a containment relation's members in other patterns still link in), unarchive_pattern, declare_relation, amend_relation, retire_relation (the link vocabulary).
+Supports: create_pattern (with facets), add_facet (to existing pattern), drop_facet (remove a facet and its data), set_sharing (entry-level HTTP visibility), set_options (also sets which options END an item via closed), set_resolution (a datetime facet holds calendar days only: pattern_name + facet + resolution "day"), set_doctrine, set_memory_policy, set_computed, set_class, set_facet_format (how a facet's value renders in the web app — pass facet + format), archive_pattern (refused while a containment relation's members in other patterns still link in), unarchive_pattern, declare_relation, amend_relation, retire_relation (the link vocabulary).
 Facets hold values, never connections: connect entries with relations (declare_relation, then link, or _relate on create) — reference/foreign-key facets are retired.
 Pattern/facet names: lowercase, a-z/0-9/hyphens/underscores, max 64 chars. Max 64 facets per pattern.
 
@@ -121,6 +121,11 @@ set_memory_policy: per-pattern recall hygiene, pass policy: {half_life_days?, co
 - conflict_check: "annotate" (default) surfaces possible_overlap advisories on create; "off" disables.
 - exclusive_facets: facets where one active entry per value is expected — duplicates get a supersession advisory.
 Propose policies when a pattern reveals its nature (fast-staling entries, repeated near-duplicates) and let the human ratify.
+
+set_computed: facets a pattern DERIVES on every read instead of storing — pass computed: the full list, in evaluation order. Never store a total you could derive: two conversations that each bump a stored total lose one bump, while derived values are always right.
+- rollup: {name, rollup: {relation, fn, facet?}} — sum|count|avg|min|max of a facet across the entries linked by a relation, named from this pattern's side (e.g. a budgets pattern with relation "charged-to" from expenses reads it as its inverse "charges"). Nothing linked → sum/count 0.
+- formula: {name, formula} — + - * / and parentheses over numeric facets and earlier computed facets, e.g. "planned - spent". A missing operand or division by zero gives null.
+Computed facets appear on query rows and entry reads (not sortable/filterable in the query), in the schema, and as read-only columns in the web table. Recipe: ${uri("_system/budgets")}.
 
 Relations (the vocabulary of link labels, ${uri("relations")}): prefer a kernel default (supersedes, references, depends-on, derived-from, part-of); declare one only when a connection means something none of them says.
 - declare_relation: name (kebab-case, immutable), inverse (how it reads from the target; the "<name>-inverse" form is reserved for the legacy migration), description (≥120 chars: what it asserts, when to prefer it over its nearest neighbour, one example), source and target (pattern lists or ["*"]; _documents/_web_cache allowed as targets), cardinality ("one"|"many", default many), behaviors (subset of: supersession, acyclic, containment), required (true: every active entry of the — explicitly listed — source patterns must hold one; creates then carry it in _relate).

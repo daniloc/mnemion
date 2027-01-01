@@ -135,7 +135,7 @@ export function CreateEntryDialog({ pattern, facets, relations, onClose, onCreat
   pattern: string; facets: Facet[]; relations: RelationItem[]; onClose: () => void; onCreated: () => void;
 }) {
   const fields = createRelationFields(pattern, relations);
-  const inputs = facets.filter((f) => !KERNEL_COLS.has(f.name));
+  const inputs = facets.filter((f) => !KERNEL_COLS.has(f.name) && !f.computed); // computed facets are derived, never entered
   const [values, setValues] = useState<Record<string, string>>({});
   const [rels, setRels] = useState<Record<string, string | string[]>>(() =>
     Object.fromEntries(fields.map((f) => [f.relation, f.cardinality === 'one' ? '' : []])));

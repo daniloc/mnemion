@@ -10,6 +10,7 @@
 // value blocks a drop rather than a real reference slipping through.
 
 import { quoteIdent } from "../../shared/core/sql";
+import { readComputed, computedReadsFacet, rollupsOverFacet } from "./computed";
 
 type DB = { exec: (sql: string, ...params: any[]) => { toArray: () => any[]; one: () => any } };
 
@@ -41,6 +42,13 @@ export const FACET_REFERENCE_FINDERS: Record<string, (db: DB, pattern: string, f
     return Array.isArray(policy?.exclusive_facets) && policy.exclusive_facets.includes(facet)
       ? [{ kind: "memory_policy", pattern, reason: `the memory policy of "${pattern}" lists "${facet}" in exclusive_facets — set a policy without it first` }]
       : [];
+  },
+  computed(db, pattern, facet) {
+    const formulas = computedReadsFacet(readComputed(db, pattern), facet)
+      .map((name) => ({ kind: "computed", pattern, name, reason: `the computed facet "${pattern}.${name}" reads "${facet}" in its formula — change it with set_computed first` }));
+    const rollups = rollupsOverFacet(db, pattern, facet)
+      .map((ref) => ({ kind: "computed", name: ref, reason: `the computed facet "${ref}" rolls up "${facet}" across a relation — change it with set_computed first` }));
+    return [...formulas, ...rollups];
   },
   view(db, pattern, facet) {
     return rows(db, `SELECT id, name, config FROM "_views" WHERE pattern = ? AND archived_at IS NULL ORDER BY id`, pattern)

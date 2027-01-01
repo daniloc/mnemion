@@ -9,7 +9,7 @@ import { resolveChart, chartQuery } from '../../shared/core/chart-spec';
 import { FacetValue } from './FacetValue';
 import { Chart } from './Chart';
 
-export interface Facet { name: string; type: string; options?: string[]; format?: string; }
+export interface Facet { name: string; type: string; options?: string[]; format?: string; /** Derived on read (set_computed): shown, never edited. */ computed?: boolean; }
 export interface ViewSpec { pattern: string; name: string; view_type: string; config: string | null; }
 // Config keys across all view types (see VIEW_PALETTE). `columns` is facet names
 // for table, arbitrary column values for board. `formats` is the universal
@@ -21,6 +21,7 @@ export interface ViewConfig {
   mark?: string; x?: string; y?: string; series?: string; stack?: boolean; caption?: string;
   formats?: Record<string, string>;
   hide?: string[];
+  totals?: string[];
 }
 // Every view component takes the same props; `view` is optional so the stack can
 // also serve as the no-view fallback.
@@ -215,6 +216,8 @@ export function TableView({ pattern, facets, view }: ViewProps) {
   const entries = usePatternEntries(pattern);
   const [openId, setOpenId] = useState<number | null>(null);
   const cfg = parseConfig(view);
+  // Click a header to sort by it (again to flip); starts from the view's sort.
+  const [userSort, setUserSort] = useState<string | null>(null);
   const userFacets = facets.filter((f) => !KERNEL_COLS.has(f.name));
   const titleFacet = cfg.title ?? userFacets.find((f) => f.type === 'text')?.name;
   // Columns: configured facet names (kept only if real), else all user facets,
@@ -224,8 +227,9 @@ export function TableView({ pattern, facets, view }: ViewProps) {
   const cols = (titleFacet ? [titleFacet, ...declared.filter((c) => c !== titleFacet)] : declared).filter((c) => !hide.has(c));
   // sort: "facet" ascending, "-facet" descending; numeric facets compare as
   // numbers, not lexically (so 132368 outranks 99).
-  const sortKey = cfg.sort?.replace(/^-/, '');
-  const sortDesc = cfg.sort?.startsWith('-') ?? false;
+  const sort = userSort ?? cfg.sort;
+  const sortKey = sort?.replace(/^-/, '');
+  const sortDesc = sort?.startsWith('-') ?? false;
   const sortNum = sortKey ? isNumericCol(facets, cfg, sortKey) : false;
   const rows = sortKey
     ? [...entries].sort((a, b) => {
@@ -234,6 +238,8 @@ export function TableView({ pattern, facets, view }: ViewProps) {
         return sortDesc ? -cmp : cmp;
       })
     : entries;
+  const totals = useTotals(pattern, facets, cfg, entries);
+  const clickSort = (c: string) => setUserSort(sortKey === c && !sortDesc ? `-${c}` : c);
   if (entries.length === 0) return <div className="status">No entries yet.</div>;
   return (
     <>
@@ -242,7 +248,13 @@ export function TableView({ pattern, facets, view }: ViewProps) {
           <thead>
             <tr>
               <th className="dt-id">#</th>
-              {cols.map((c) => <th key={c} className={isNumericCol(facets, cfg, c) ? 'dt-num' : undefined}>{c}</th>)}
+              {cols.map((c) => (
+                <th key={c} className={isNumericCol(facets, cfg, c) ? 'dt-num dt-sort' : 'dt-sort'}
+                  aria-sort={sortKey === c ? (sortDesc ? 'descending' : 'ascending') : undefined}
+                  onClick={() => clickSort(c)}>
+                  {c}{sortKey === c ? (sortDesc ? ' ↓' : ' ↑') : ''}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -250,11 +262,57 @@ export function TableView({ pattern, facets, view }: ViewProps) {
               <TableRow key={e.id} pattern={pattern} id={e.id} cols={cols} facets={facets} cfg={cfg} onOpen={() => setOpenId(e.id)} />
             ))}
           </tbody>
+          {totals && (
+            <tfoot>
+              <tr className="dt-total">
+                <td className="dt-id">Total</td>
+                {cols.map((c, i) => (
+                  <td key={c} className={[i === 0 ? 'dt-lead' : '', isNumericCol(facets, cfg, c) ? 'dt-num' : ''].filter(Boolean).join(' ') || undefined}>
+                    {totals[c] != null ? <FacetValue value={String(totals[c])} type="number" /> : null}
+                  </td>
+                ))}
+              </tr>
+            </tfoot>
+          )}
         </table>
       </div>
       <DetailDialog pattern={pattern} id={openId} facets={facets} cfg={cfg} onClose={() => setOpenId(null)} />
     </>
   );
+}
+
+/** The footer totals a table's `totals` config asks for. A stored facet is summed
+ *  by the server across EVERY entry (the table may show only the latest 100); a
+ *  computed facet is summed over the rows loaded, since it exists only on read.
+ *  Refetched whenever the entry set changes. */
+function useTotals(pattern: string, facets: Facet[], cfg: ViewConfig, entries: Entry[]): Record<string, number> | null {
+  const wanted = (cfg.totals ?? []).filter((t) => facets.some((f) => f.name === t));
+  const stored = wanted.filter((t) => !facets.find((f) => f.name === t)?.computed);
+  const key = stored.join(',');
+  const [server, setServer] = useState<Record<string, number>>({});
+  useEffect(() => {
+    if (!stored.length) { setServer({}); return; }
+    let live = true;
+    const agg = stored.map((facet, i) => ({ fn: 'sum', facet, as: `t${i}` }));
+    fetch(`/api/query/${encodeURIComponent(pattern)}?aggregate=${encodeURIComponent(JSON.stringify(agg))}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (!live) return;
+        const row = (d.rows || [])[0] ?? {};
+        setServer(Object.fromEntries(stored.map((facet, i) => [facet, Number(row[`t${i}`] ?? 0)])));
+      })
+      .catch(() => { /* leave the footer blank */ });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pattern, key, entries]);
+  if (!wanted.length) return null;
+  const out: Record<string, number> = {};
+  for (const t of wanted) {
+    if (t in server) { out[t] = server[t]; continue; }
+    if (!facets.find((f) => f.name === t)?.computed) continue;
+    out[t] = Math.round(entries.reduce((sum, e) => sum + (Number(e[t]) || 0), 0) * 1e10) / 1e10;
+  }
+  return out;
 }
 
 const TableRow = memo(function TableRow({ pattern, id, cols, facets, cfg, onOpen }: { pattern: string; id: number; cols: string[]; facets: Facet[]; cfg: ViewConfig; onOpen: () => void }) {
