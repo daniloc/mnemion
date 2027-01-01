@@ -17,7 +17,7 @@
 // Pure functions over an injected db, like data.ts. Served (untrusted) reads
 // never derive: a rollup reads `_links`, a kernel table.
 
-import { IDENTIFIER_RE } from "../../shared/core/constants";
+import { quoteIdent } from "../../shared/core/sql";
 import { KERNEL_COLUMN_SET } from "./kernel-columns";
 import { readerRelation, rollupAcross, type RollupParts } from "./relations";
 
@@ -32,6 +32,12 @@ export type ComputedDef = RollupDef | FormulaDef;
 
 const MAX_COMPUTED = 16;
 const NUMERIC_TYPES = new Set(["integer", "number"]);
+
+/** A name the identifier chokepoint would accept (validated there, not re-decided here). */
+function isIdentifier(name: unknown): name is string {
+  if (typeof name !== "string") return false;
+  try { quoteIdent(name); return true; } catch { return false; }
+}
 
 /** The rollup's value from its parts. An entry with nothing linked sums and
  *  counts to 0 (an untouched budget has spent nothing); avg/min/max are null. */
@@ -175,7 +181,7 @@ export function validateComputed(db: DB, pattern: string, defs: unknown, facets:
   for (const d of defs as any[]) {
     if (!d || typeof d !== "object" || Array.isArray(d)) return "each computed facet must be an object";
     const name = d.name;
-    if (typeof name !== "string" || !IDENTIFIER_RE.test(name) || name.length > 64)
+    if (!isIdentifier(name) || name.length > 64)
       return `computed facet name ${JSON.stringify(name)} must be lowercase letters, digits, hyphens or underscores (max 64)`;
     if (facetNames.has(name)) return `"${name}" is already a stored facet of "${pattern}" — pick another name for the computed facet`;
     if (KERNEL_COLUMN_SET.has(name)) return `"${name}" is a kernel column name and is reserved`;
@@ -196,7 +202,7 @@ export function validateComputed(db: DB, pattern: string, defs: unknown, facets:
       if (typeof r.relation !== "string" || !r.relation) return `rollup of "${name}" needs a relation`;
       if (!ROLLUP_FNS.includes(r.fn)) return `rollup fn of "${name}" must be one of: ${ROLLUP_FNS.join(", ")}`;
       if (r.fn !== "count" && (typeof r.facet !== "string" || !r.facet)) return `rollup "${name}" (${r.fn}) needs the facet to ${r.fn} on the linked entries`;
-      if (r.facet != null && (typeof r.facet !== "string" || !IDENTIFIER_RE.test(r.facet))) return `rollup facet of "${name}" must be a facet name`;
+      if (r.facet != null && !isIdentifier(r.facet)) return `rollup facet of "${name}" must be a facet name`;
       const rr = readerRelation(db, pattern, r.relation);
       if (typeof rr === "string") return `rollup "${name}": ${rr}`;
     } else {
