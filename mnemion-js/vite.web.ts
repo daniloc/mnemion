@@ -34,7 +34,19 @@ const ORIGIN = new URL(WORKER).origin;
 // updates. This only rewrites our own local dev proxy; the deployed worker still
 // enforces the guard for every real browser. When hitting the real host, also
 // replay your existing session cookie (see header note).
-const attach = (proxyReq: { setHeader(name: string, value: string): void }) => {
+//
+// Both happen ONLY for requests from this dev server's own pages. Any other site
+// open in your browser can also send requests to localhost:4280; those keep
+// their real Origin and get no cookie, so the worker's same-origin checks refuse
+// them just as they would in production. (Without this, a page anywhere could
+// write to your real hive through the proxy while it runs.)
+const LOCAL_ORIGINS = new Set([`http://localhost:${APP_PORT}`, `http://127.0.0.1:${APP_PORT}`]);
+const attach = (
+  proxyReq: { setHeader(name: string, value: string): void },
+  req?: { headers?: Record<string, string | string[] | undefined> },
+) => {
+  const from = req?.headers?.origin;
+  if (typeof from === 'string' && !LOCAL_ORIGINS.has(from)) return;
   proxyReq.setHeader('origin', ORIGIN);
   if (REMOTE && SESSION) proxyReq.setHeader('cookie', `__session=${SESSION}`);
 };
@@ -43,7 +55,7 @@ const backend = (ws = false) => ({
   target: ws ? WORKER.replace(/^http/, 'ws') : WORKER,
   ws,
   changeOrigin: true,
-  configure: (proxy: { on(ev: string, cb: (req: { setHeader(n: string, v: string): void }) => void): void }) => {
+  configure: (proxy: { on(ev: string, cb: (proxyReq: { setHeader(n: string, v: string): void }, req?: any) => void): void }) => {
     proxy.on('proxyReq', attach);
     proxy.on('proxyReqWs', attach);
   },

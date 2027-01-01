@@ -12,13 +12,13 @@
 // and they fail loudly in tests on rename.
 
 import { DurableObject } from "cloudflare:workers";
-import { URI_SCHEME, URI_PREFIX, uri, OWNER_ACTOR } from "../../shared/core/constants";
+import { URI_SCHEME, URI_PREFIX, uri, OWNER_ACTOR, LIVE_SOCKET_PRINCIPAL_HEADER } from "../../shared/core/constants";
 import { quoteIdent } from "../../shared/core/sql";
 import { evaluateMapping } from "./transform";
 import { bootSchema, applyTokenHashScrub } from "./schema";
 import { KERNEL_COLUMN_SET, STRUCTURAL_KERNEL_COLUMNS } from "./kernel-columns";
 import { expandShortcut, normalizeHost } from "./kernel";
-import { isKernelPattern, isValidWriteTarget, writeClass, seal, sealAll, secretColumn, SENSITIVE_COLUMNS, primeIncluded } from "./policy";
+import { isKernelPattern, isValidWriteTarget, writeClass, seal, sealAll, secretColumn, SENSITIVE_COLUMNS, primeIncluded, consentPolicy, withoutRedacted } from "./policy";
 import { deriveLabel } from "./labels";
 import { logError } from "../../shared/core/log";
 import { resolveHost } from "../../shared/core/host";
@@ -417,8 +417,15 @@ export class HiveDO extends DurableObject {
     await this.registerSession(sessionId);
     let reviewNote: ReturnType<typeof review.reviewSummary> = null;
     try { reviewNote = review.reviewSummary({ db: this.db }); } catch { /* best-effort */ }
+    // The briefing rides the MCP server's instructions, which clients trust more
+    // than tool output. So it carries no entry text — anything in the hive can
+    // have been written by someone other than the person (an ingress POST, a
+    // shared member, a fetched page) — only which entries changed and when. The
+    // agent reads the entries themselves through tools, as data.
+    const recent = (JSON.parse(await reports.getRecentActivity(this.reportsCtx(), 10)) as any[])
+      .map((r) => ({ pattern: String(r.pattern), id: Number(r.id), updated_at: String(r.updated_at) }));
     return JSON.stringify({
-      recent: JSON.parse(await reports.getRecentActivity(this.reportsCtx(), 10)),
+      recent,
       maintenance: JSON.parse(await reports.getMaintenanceStatus(this.reportsCtx())),
       review: reviewNote,
     });
@@ -562,6 +569,7 @@ export class HiveDO extends DurableObject {
       // Post-commit pattern effects: document upload ticket, page links, run task,
       // R2 blob free on archive. One dispatch instead of a per-pattern if-pile.
       if (effects?.after) await effects.after(result.entry, result, parsed, operation, scratch, effectCtx);
+      if (result.entry) result.entry = withoutRedacted(patternName, result.entry);
     }
     return JSON.stringify(result, null, 2);
   }
@@ -582,6 +590,10 @@ export class HiveDO extends DurableObject {
       schedule: (pr) => this.ctx.waitUntil(pr),
       errorJson: (m) => this.errorJson(m),
     };
+  }
+
+  async documentUploadOpen(token: string): Promise<boolean> {
+    return docs.documentUploadOpen(this.docsCtx(), token);
   }
 
   async consumeDocumentUpload(token: string, r2Key: string, contentType: string, size: number): Promise<string> {
@@ -667,6 +679,9 @@ export class HiveDO extends DurableObject {
     for (let i = 0; i < operations.length; i++) {
       const after = effectsPerOp[i]?.after;
       if (after) await after(results[i].entry, results[i], operations[i].data, operations[i].operation, scratches[i], effectCtx);
+    }
+    for (let i = 0; i < results.length; i++) {
+      if (results[i]?.entry) results[i].entry = withoutRedacted(operations[i].pattern, results[i].entry);
     }
     return JSON.stringify({ batch: true, results, count: results.length }, null, 2);
   }
@@ -906,7 +921,7 @@ export class HiveDO extends DurableObject {
       bindings.push(tableName);
     }
     sql += " ORDER BY id DESC LIMIT ?";
-    bindings.push(limit);
+    bindings.push(Number.isInteger(limit) && limit > 0 ? Math.min(limit, 500) : 50);
 
     const rows = this.db.exec(sql, ...bindings).toArray();
     return JSON.stringify({ mutations: rows, count: rows.length }, null, 2);
@@ -1309,41 +1324,90 @@ export class HiveDO extends DurableObject {
     ).toArray().length === 0;
   }
 
-  // === Consent round-trips ===
+  // === Consent: approved by a person, spent by the agent ===
 
-  /** Two-phase consent that survives session churn. First call with a key arms
-   *  it (10-minute TTL) and returns false — the caller should surface the
-   *  confirmation message. Re-issuing the same key while armed consumes it and
-   *  returns true — the caller proceeds. Durable in DO storage because
-   *  sessionless MCP clients land every call on a fresh SessionDO, where an
-   *  in-memory set can never complete the handshake. The consent signal is the
-   *  deliberate re-issue of identical arguments; the TTL bounds how long an
-   *  armed confirmation can wait. Fails closed: storage errors never confirm. */
-  async checkAndArmConsent(key: string): Promise<boolean> {
+  /** A consent-gated call asks for approval. The first call opens a request for
+   *  this exact call (the key binds pattern, operation, data and actor) and
+   *  returns the URL a person opens to approve it; calling again before approval
+   *  returns the same URL. Once a person has approved it at /approve/{id}, the
+   *  next identical call spends the approval and proceeds. An agent can open
+   *  requests but has no way to approve one: approved_at is set only by
+   *  approveConsentRequest, which only the passkey / master-secret routes call.
+   *  Fails closed: a storage error never approves. */
+  async requestConsent(
+    key: string,
+    req: { actor: string; pattern: string; operation: string; message: string; detail: string },
+  ): Promise<{ approved: true } | { approved: false; approve_url: string }> {
     try {
       this.db.exec(`DELETE FROM _pending_consent WHERE expires_at < datetime('now')`);
-      const armed = this.db.exec(
-        `SELECT 1 FROM _pending_consent WHERE key = ?`, key
-      ).toArray().length > 0;
-      if (armed) {
+      const row = this.db.exec(
+        `SELECT approval_id, approved_at FROM _pending_consent WHERE key = ?`, key
+      ).toArray()[0] as any;
+      if (row?.approved_at) {
         this.db.exec(`DELETE FROM _pending_consent WHERE key = ?`, key);
-        return true;
+        return { approved: true };
       }
-      this.db.exec(
-        `INSERT OR REPLACE INTO _pending_consent ("key", expires_at) VALUES (?, datetime('now', '+10 minutes'))`, key
-      );
-      return false;
+      let id: string = row?.approval_id;
+      if (!id) {
+        id = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+        this.db.exec(
+          `INSERT INTO _pending_consent (key, approval_id, actor, pattern, operation, message, detail, expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', '+60 minutes'))`,
+          key, id, req.actor, req.pattern, req.operation, req.message, req.detail.slice(0, 20_000)
+        );
+      }
+      return { approved: false, approve_url: this.instanceUrl(`approve/${id}`) };
     } catch {
-      return false;
+      return { approved: false, approve_url: this.instanceUrl("approve/unavailable") };
     }
+  }
+
+  /** The stored visibility of a row in a pattern whose exposure is consent-gated,
+   *  so the gate can judge an update that doesn't restate it. Null when the
+   *  pattern isn't exposure-gated or the row doesn't exist. */
+  async storedVisibility(pattern: string, id: number): Promise<string | null> {
+    if (consentPolicy(pattern)?.condition !== "on_expose") return null;
+    try {
+      const row = this.db.exec(`SELECT visibility FROM ${quoteIdent(pattern)} WHERE id = ?`, id).toArray()[0] as any;
+      return typeof row?.visibility === "string" ? row.visibility : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** What an approval request asks for, for the approval page. */
+  async getConsentRequest(id: string): Promise<{ actor: string; pattern: string; operation: string; message: string; detail: string; approved: boolean } | null> {
+    if (!/^[0-9a-f]{32}$/.test(id)) return null;
+    const row = this.db.exec(
+      `SELECT actor, pattern, operation, message, detail, approved_at FROM _pending_consent
+       WHERE approval_id = ? AND expires_at >= datetime('now')`, id
+    ).toArray()[0] as any;
+    if (!row) return null;
+    return { actor: row.actor, pattern: row.pattern, operation: row.operation, message: row.message, detail: row.detail, approved: !!row.approved_at };
+  }
+
+  /** Record a person's approval. Called only by the approval route after a
+   *  passkey or master-secret ceremony. */
+  async approveConsentRequest(id: string, approver: string): Promise<boolean> {
+    if (!/^[0-9a-f]{32}$/.test(id)) return false;
+    this.db.exec(
+      `UPDATE _pending_consent SET approved_at = datetime('now'), approved_by = ?
+       WHERE approval_id = ? AND approved_at IS NULL AND expires_at >= datetime('now')`, approver, id
+    );
+    return this.db.exec(`SELECT 1 FROM _pending_consent WHERE approval_id = ? AND approved_at IS NOT NULL`, id).toArray().length > 0;
   }
 
   // === Credentials (delegated to credentials.ts) ===
 
   async hasPasskey(): Promise<boolean> { return cred.hasPasskey(this.db); }
   async getPasskeys() { return cred.getPasskeys(this.db); }
-  async storePasskey(credentialId: string, publicKey: string, counter: number, transports: string, member: string | null = null) {
-    cred.storePasskey(this.db, credentialId, publicKey, counter, transports, member);
+  async storePasskey(credentialId: string, publicKey: string, counter: number, transports: string, member: string | null = null): Promise<{ ok: true } | { error: string }> {
+    try {
+      cred.storePasskey(this.db, credentialId, publicKey, counter, transports, member);
+      return { ok: true };
+    } catch (err: any) {
+      return { error: err?.message || "Could not store the passkey" };
+    }
   }
   async updatePasskeyCounter(credentialId: string, counter: number) { cred.updatePasskeyCounter(this.db, credentialId, counter); }
   async validateAccessToken(token: string, requiredScope: string) {
@@ -1367,12 +1431,14 @@ export class HiveDO extends DurableObject {
     return cred.resolveTokenActor(this.db, token, requiredScope);
   }
   async isMemberActive(member: string) { return cred.isMemberActive(this.db, member); }
+  /** Whether a credential for `member` issued at `issuedAt` (unix seconds) still works. */
+  async credentialLive(member: string, issuedAt: number) { return cred.credentialLive(this.db, member, issuedAt); }
+  /** The member a verified passkey authenticates as, or null if it no longer works. */
+  async passkeyActor(credentialId: string) { return cred.passkeyActor(this.db, credentialId); }
   async resolveRegisterToken(token: string) { return cred.resolveRegisterToken(this.db, token); }
   async getRegisterToken(token: string) { return cred.getRegisterToken(this.db, token); }
   async approveRegisterToken(token: string) { return cred.approveRegisterToken(this.db, token); }
   async consumeAccessToken(id: number) { cred.consumeToken(this.db, id); }
-  async validateAuthCode(code: string) { return cred.validateAuthCode(this.db, code); }
-  async consumeAuthCode(code: string) { return cred.consumeAuthCode(this.db, code); }
 
   // === Export ===
 
@@ -1503,8 +1569,19 @@ export class HiveDO extends DurableObject {
     const host = request.headers.get("host");
     if (host && /^[a-zA-Z0-9.-]+(:\d+)?$/.test(host)) this.lastKnownHost = host;
     if (request.headers.get("Upgrade") === "websocket") {
+      // Only the worker's /ws route reaches this, and it always names who the
+      // socket is for. No principal, no socket.
+      let principal: { actor: string; issuedAt: number } | null = null;
+      try {
+        const p = JSON.parse(request.headers.get(LIVE_SOCKET_PRINCIPAL_HEADER) || "null");
+        if (p && typeof p.actor === "string" && typeof p.issuedAt === "number") principal = { actor: p.actor, issuedAt: p.issuedAt };
+      } catch { /* refused below */ }
+      if (!principal || !cred.credentialLive(this.db, principal.actor, principal.issuedAt)) {
+        return new Response("Forbidden", { status: 403 });
+      }
       const pair = new WebSocketPair();
       this.ctx.acceptWebSocket(pair[1]);
+      pair[1].serializeAttachment(principal);
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
     return new Response("Not found", { status: 404 });
@@ -1527,8 +1604,26 @@ export class HiveDO extends DurableObject {
       patterns,
       ...(delta ? { delta: { pattern: patterns[0], op: delta.op, id: delta.id, entry: sealedEntry } } : {}),
     });
+    // Each socket is for one credential; a change only reaches sockets whose
+    // credential still works. One whose member was suspended or re-activated
+    // since it opened (or that predates principals) is closed instead.
+    const live = new Map<string, boolean>();
     for (const ws of this.ctx.getWebSockets()) {
+      const p = ws.deserializeAttachment() as { actor?: string; issuedAt?: number } | null;
+      const key = p && typeof p.actor === "string" ? `${p.actor}@${p.issuedAt}` : "";
+      if (key && !live.has(key)) live.set(key, cred.credentialLive(this.db, p!.actor!, Number(p!.issuedAt) || 0));
+      if (!key || !live.get(key)) {
+        try { ws.close(4001, "credential ended"); } catch { /* already closed */ }
+        continue;
+      }
       try { ws.send(msg); } catch { /* dead socket, runtime will clean up */ }
+    }
+  }
+
+  /** Close every live-update socket (the global session revoke). */
+  async closeLiveSockets(): Promise<void> {
+    for (const ws of this.ctx.getWebSockets()) {
+      try { ws.close(4001, "sessions revoked"); } catch { /* already closed */ }
     }
   }
 

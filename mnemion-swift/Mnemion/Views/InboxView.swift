@@ -81,7 +81,11 @@ private struct NoteSection: View {
                     .font(.system(size: 15))
                     .lineLimit(showRelated ? nil : 6)
                     .textSelection(.enabled)
-                if let url = note.entry.string("url"), let link = URL(string: url) {
+                // Only web links open: a note's url is hive data anyone with
+                // write access set, and another scheme (tel:, shortcuts:, an
+                // app's deep link) would act on this device with one tap.
+                if let url = note.entry.string("url"), let link = URL(string: url),
+                   let scheme = link.scheme?.lowercased(), scheme == "http" || scheme == "https" {
                     Link(destination: link) {
                         Label(link.host() ?? url, systemImage: "link").font(.callout)
                     }

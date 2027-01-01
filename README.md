@@ -125,7 +125,7 @@ Patterns can grow HTTP endpoints. Five kinds of agent-defined I/O, all expressed
 - **Egress** (`_outputs`) — agent-constructed static responses at arbitrary `/o/{path}` URLs.
 - **Ingress** (`_inputs`) — `POST /i/{path}` endpoints accept inbound data and create entries in target patterns, with an optional declarative transform DSL to map incoming fields.
 
-**Federation** is a property of `resolve`: any URI whose first path segment contains a dot is treated as a foreign hostname. `mnemion://other.hive.dev/entry/axioms/7` becomes a GET to `https://other.hive.dev/o/entry/axioms/7`. It's **consent-gated**: `resolve` refuses a cross-hive URI — and never sends a token — unless you've allow-listed the peer host first (an active `_federation_hosts` entry, added through a confirmation round-trip); loopback/private/metadata hosts are blocked outright (SSRF). Once a host is allow-listed, private access is granted via `?token=<code>` (auth code → Bearer header), re-validated on every redirect hop. No federation protocol — sovereign hives, voluntary connections, edge-cached public responses.
+**Federation** is a property of `resolve`: any URI whose first path segment contains a dot is treated as a foreign hostname. `mnemion://other.hive.dev/entry/axioms/7` becomes a GET to `https://other.hive.dev/o/entry/axioms/7`. It's **consent-gated**: `resolve` refuses a cross-hive URI — and never sends a token — unless you've allow-listed the peer host first (an active `_federation_hosts` entry, added only after you approve it with your passkey); loopback/private/metadata hosts are blocked outright (SSRF). Once a host is allow-listed, private access is granted via `?token=<code>` (auth code → Bearer header), re-validated on every redirect hop and sent only to the host it was given for. No federation protocol — sovereign hives, voluntary connections, edge-cached public responses.
 
 ### Publishing: the publication surface
 
@@ -144,7 +144,7 @@ mutate _publications create {
 - **Four opinionated transports**: `html` (semantic single-page, system fonts, light/dark, no JS), `rss` (RSS 2.0 with RFC-822 dates and `mnemion://` guids), `json` (a `{title, count, entries}` envelope), and `markdown` (with **YAML frontmatter** — title, path, source_pattern, generated_at, count — so it drops straight into static-site pipelines and agent ingestion).
 - **Two seams on the HTML output**: a per-entry `{{facet}}` template (plus `{{_label}}`, `{{_uri}}`, `{{_id}}`, `{{_updated_at}}` — template text passes through raw, substituted values are HTML-escaped) and a `css` facet appended after the default styles.
 - **Current truth by default**: entries demoted by a `supersedes` link are excluded unless `include_superseded` is set — public projections show what's current, not what was replaced.
-- **Consent-gated**: creating a publication serves every current and future entry its query matches, so the `mutate` requires an explicit confirmation round-trip. Source must be a user pattern — kernel patterns (tokens, sharing config, etc.) are never publishable.
+- **Consent-gated**: creating a publication serves every current and future entry its query matches, so it waits for you to approve it: the agent gets a link, you open it and confirm with your passkey. Source must be a user pattern — kernel patterns (tokens, sharing config, etc.) are never publishable.
 - **Visibility**: `public` (edge-cached ~60s) / `unlisted` (requires a bearer token with `read:publication:{path}` scope) / `private` (staged, not served).
 
 Where `_outputs` serves static content you wrote, a publication is a *live projection* — the difference between a snapshot and a window.
@@ -232,7 +232,7 @@ auto-approve is a separate, explicit `DEV=true` opt-in that a real deploy never 
 After it deploys, register your owner passkey **once**:
 
 ```
-https://<your-worker>.workers.dev/setup?token=<the MNEMION_SECRET you set>
+https://<your-worker>.workers.dev/setup#token=<the MNEMION_SECRET you set>
 ```
 
 That's the only manual step — passkey registration has to happen in your browser,
@@ -262,7 +262,7 @@ npm run setup
 2. Generates a 256-bit master secret and pushes it as `MNEMION_SECRET`
 3. Builds the MCP render fragment and deploys the worker — the `OAUTH_KV` namespace is auto-provisioned on this first deploy (no id needed in `wrangler.toml`) and stays linked thereafter
 4. Pins `WORKER_HOST` to the deployed host and redeploys — the instance treats `WORKER_HOST` as the authoritative host for every generated URL (`upload_url` / `page_url` / `og_image`) and ignores the inbound `Host` header when it's set, so a spoofed `Host` can't poison a capability URL
-5. Prints (and optionally opens) a one-time URL: `https://<your-worker>.workers.dev/setup?token=<secret>`
+5. Prints (and optionally opens) a one-time URL: `https://<your-worker>.workers.dev/setup#token=<secret>` (the secret sits after the `#`, which browsers never send to the server, so it stays out of request logs)
 
 Open that URL once in a browser to register a passkey. After that, browser-based OAuth uses the passkey; the master secret remains as a fallback for headless agents and re-registration.
 

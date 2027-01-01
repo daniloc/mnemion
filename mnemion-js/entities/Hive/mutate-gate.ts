@@ -66,6 +66,7 @@ export function mutateGate(
   named: string,
   namedOperation: string,
   data: { visibility?: unknown } | null | undefined,
+  storedVisibility: string | null = null,
 ): MutateGate {
   // Decide on the EXPANDED target, as the batch rule does (findGatedBatchOp).
   const shortcut = expandShortcut(named);
@@ -74,7 +75,7 @@ export function mutateGate(
   const policy = consentPolicy(pattern);
   if (!policy) return { kind: "pass" };
   if (operation === "patch") return { kind: "patch_rejected", pattern };
-  if (consentRoundTripRequired(pattern, operation, data)) {
+  if (consentRoundTripRequired(pattern, operation, data, storedVisibility)) {
     return { kind: "round_trip", pattern, operation, policy };
   }
   return { kind: "pass" };

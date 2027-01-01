@@ -20,23 +20,38 @@ export interface DocumentsContext {
   errorJson(message: string): string;
 }
 
+/** The document a live upload ticket opens, or an error. A document's bytes are
+ *  written once: a ticket for a document that already has bytes opens nothing, so
+ *  what someone approved as public can't be swapped for other bytes later. */
+async function openUpload(ctx: DocumentsContext, token: string): Promise<{ accessToken: any; documentId: number } | { error: string }> {
+  const accessToken = await cred.findAccessToken(ctx.db, token);
+  if (!accessToken) return { error: "Invalid or expired upload token" };
+  if (!cred.scopeMatches(accessToken.scope, "document")) return { error: "Token does not have document scope" };
+  let documentId: number;
+  try {
+    documentId = JSON.parse(accessToken.constraints ?? "{}").document_id;
+  } catch { return { error: "Upload token has invalid constraints" }; }
+  if (documentId == null) return { error: "Upload token missing document_id" };
+  const row = ctx.db.exec(`SELECT stored_at FROM "_documents" WHERE id = ? AND archived_at IS NULL`, documentId).toArray()[0] as any;
+  if (!row) return { error: "Document not found" };
+  if (row.stored_at) return { error: "This document already has its file; create a new document to store another." };
+  return { accessToken, documentId };
+}
+
+/** Whether an upload ticket is live, without spending it (checked before the
+ *  route reads or stores any bytes). */
+export async function documentUploadOpen(ctx: DocumentsContext, token: string): Promise<boolean> {
+  return !("error" in (await openUpload(ctx, token)));
+}
+
 /** Record a completed upload: bind the R2 key + metadata to the document entry and
  *  burn the single-use token. */
 export async function consumeDocumentUpload(
   ctx: DocumentsContext, token: string, r2Key: string, contentType: string, size: number,
 ): Promise<string> {
-  const accessToken = await cred.findAccessToken(ctx.db, token);
-  if (!accessToken) return ctx.errorJson("Invalid or expired upload token");
-  if (!cred.scopeMatches(accessToken.scope, "document")) return ctx.errorJson("Token does not have document scope");
-
-  let documentId: number;
-  try {
-    documentId = JSON.parse(accessToken.constraints ?? "{}").document_id;
-  } catch { return ctx.errorJson("Upload token has invalid constraints"); }
-  if (documentId == null) return ctx.errorJson("Upload token missing document_id");
-
-  const rows = ctx.db.exec(`SELECT id FROM "_documents" WHERE id = ? AND archived_at IS NULL`, documentId).toArray();
-  if (rows.length === 0) return ctx.errorJson("Document not found");
+  const opened = await openUpload(ctx, token);
+  if ("error" in opened) return ctx.errorJson(opened.error);
+  const { accessToken, documentId } = opened;
 
   ctx.db.exec(
     `UPDATE "_documents" SET r2_key = ?, "size" = ?, content_type = ?, stored_at = datetime('now'), updated_at = datetime('now'), version = version + 1 WHERE id = ?`,

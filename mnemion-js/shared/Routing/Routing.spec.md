@@ -68,10 +68,10 @@ Declarative HTTP dispatch and session machinery: pattern-matched route table plu
   checklist: commit-ordered-effects dismissed: the Hive write completes before this response is built; this rule does not schedule effects
   checklist: circuit-breaker-policy dismissed: no downstream service is called while shaping the receipt
   checklist: declared-target-coverage declared as upload capability receipts
-- served-content inertness: Served user content is inert on the first-party origin.
-  over: all served response paths and active content types
+- served-content inertness: Served user content is inert on the first-party origin: every served response is sandboxed whatever its type, except PDF, which browsers show in their own isolated viewer.
+  over: every served route (outputs as HTML and as XML, publications as HTML and as RSS, pages, documents), and the served-header decision over browser-active, passive and unknown types
   via: served-content inertness totality
-  because: A publication or uploaded HTML document must not execute with the owner session cookie.
+  because: A publication or uploaded document must not execute with the owner session cookie, and browsers render more types as active documents than any hand-kept list of unsafe ones.
   crossing: served-untrusted -> public-egress
   entrances: none
   kinds: output
@@ -95,7 +95,7 @@ Declarative HTTP dispatch and session machinery: pattern-matched route table plu
   checklist: key-rotation-compatibility dismissed: token validation and revocation are separate from route coverage
   checklist: redaction dismissed: the route either serves or refuses the resource; egress sealing is separate
   checklist: separation-of-duties dismissed: this rule checks visibility and bearer scope, not actor roles
-- session bearer gate: An OAuth bearer on a session route authenticates as its granting member only while that member is active, the grant names this hive, and any audience covers the request.
+- session bearer gate: An OAuth bearer on a session route authenticates as its granting member only while its credential is live, the grant names this hive, and its audience names this site's session plane; a token with no audience is good only at /mcp.
   over: every Auth.SESSION route (/api/*, /ws, /export) presented with an Authorization Bearer header
   via: session bearer gate
   because: Native clients cannot use the browser cookie; a token replayed from /mcp or kept by a suspended member must not reach owner-plane reads and writes.
@@ -107,3 +107,16 @@ Declarative HTTP dispatch and session machinery: pattern-matched route table plu
   checklist: encrypted-storage dismissed: grant props are encrypted by the OAuth provider, not by this gate
   checklist: key-rotation-compatibility dismissed: access tokens expire hourly and refresh through the provider; the gate holds no key
   checklist: separation-of-duties dismissed: this rule attributes the member; role separation is not enforced on session routes
+- cross-site writes refused: A write authorized by the browser cookie or dev auto-approve must be a same-origin JSON request.
+  over: cookie-authorized POSTs with this origin, another origin, and a non-JSON body, and a cookie-authorized read
+  via: cross-site writes refused
+  because: The cookie is sent with same-site requests from any page, so the write routes have to check where a request came from.
+  crossing: served-untrusted -> owner-trusted
+  entrances: mutate entry, batch mutate, evolve schema, prime context, resolve uri
+  kinds: credential
+  checklist: capability-authorization declared as cross-site writes refused
+  checklist: revalidated-permission dismissed: the cookie's liveness is judged by credential liveness
+  checklist: message-authenticity dismissed: the browser's Origin header is the evidence; nothing is signed
+  checklist: encrypted-storage dismissed: nothing is stored
+  checklist: key-rotation-compatibility dismissed: no keys
+  checklist: separation-of-duties dismissed: roles are not involved

@@ -16,6 +16,7 @@
 // `isBlockedFederationHost` / `normalizeHost` are pure and imported directly.
 import { normalizeHost, isBlockedFederationHost } from "./kernel";
 import { uri } from "../../shared/core/constants";
+import { readLimitedBody } from "../../shared/core/body";
 
 export interface FederationContext {
   /** True if `host` is on this hive's federation allow-list (active _federation_hosts
@@ -61,7 +62,26 @@ export async function federatedResolve(
   // Build the fetch URL from the SAME normalized host we authorized above —
   // never the raw segment — so "what we approved" and "what we contact" can't
   // diverge.
-  let currentUrl = `https://${normalizeHost(host)}/o/${cleanPath}`;
+  // The path stays under /o/ on that host: a dot segment (raw or percent-encoded)
+  // or a backslash could otherwise walk the token-bearing request to another
+  // route there (/api, /p, /f).
+  const initial = new URL(`https://${normalizeHost(host)}/o/`);
+  const segments = cleanPath.split("/");
+  if (segments.some((seg) => {
+    let d = seg;
+    try { d = decodeURIComponent(seg); } catch { return true; }
+    return d === "." || d === ".." || d.includes("\\") || d.includes("/");
+  })) {
+    return ctx.errorJson(`Foreign URI path can't contain "." or ".." segments: ${cleanPath}`);
+  }
+  let currentUrl = new URL(cleanPath, initial).toString();
+  if (!currentUrl.startsWith(initial.toString())) {
+    return ctx.errorJson(`Foreign URI path must stay under /o/: ${cleanPath}`);
+  }
+  // The token is for the host it was issued by, so it goes only to requests on
+  // that same origin: a redirect to another allow-listed host is followed
+  // without it.
+  const tokenOrigin = initial.origin;
 
   // Manual redirect handling. The host block + consent allow-list are only
   // meaningful if every hop is re-validated: with the default redirect:"follow"
@@ -75,7 +95,7 @@ export async function federatedResolve(
     let response: Response;
     for (let hop = 0; ; hop++) {
       const headers: Record<string, string> = {};
-      if (token) headers["Authorization"] = `Bearer ${token}`;
+      if (token && new URL(currentUrl).origin === tokenOrigin) headers["Authorization"] = `Bearer ${token}`;
       response = await fetch(currentUrl, { headers, redirect: "manual" });
 
       const location = response.headers.get("Location");
@@ -108,7 +128,10 @@ export async function federatedResolve(
       return ctx.errorJson(`Foreign hive ${host} returned ${status} for: ${cleanPath}`);
     }
 
-    const content = await response.text();
+    // A peer's answer is bounded like any inbound body: read at most 1 MB.
+    const bytes = await readLimitedBody(response, FEDERATED_BODY_BYTES);
+    if (!bytes) return ctx.errorJson(`Foreign hive ${host} returned more than 1 MB for: ${cleanPath}`);
+    const content = new TextDecoder().decode(bytes);
     const contentType = response.headers.get("Content-Type") || "text/plain";
 
     // Parse JSON responses so they nest cleanly
@@ -123,3 +146,5 @@ export async function federatedResolve(
     return ctx.errorJson(`Failed to reach foreign hive at ${host}: ${e.message}`);
   }
 }
+
+const FEDERATED_BODY_BYTES = 1_000_000;

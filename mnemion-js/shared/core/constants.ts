@@ -48,3 +48,7 @@ export const HIVE_ID = "user:owner";
 // the master secret) and any member-less legacy token resolve to this actor.
 // Always active; never suspended.
 export const OWNER_ACTOR = "owner";
+
+/** Internal header the worker sets on a /ws upgrade it forwards to the hive,
+ *  naming who opened the socket and when their credential was issued. */
+export const LIVE_SOCKET_PRINCIPAL_HEADER = "X-Mnemion-Principal";

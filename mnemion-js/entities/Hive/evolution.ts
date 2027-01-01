@@ -757,6 +757,19 @@ function referenceImpact(ctx: EvolutionContext, patternName: string): Record<str
 }
 
 
+/** Schema evolution never touches a kernel pattern. Checked here, once, for
+ *  every change type at both propose and apply — not per change type, where any
+ *  one that forgot would let an agent rewrite kernel doctrine or facets. Kernel
+ *  structure changes only in code (schema.ts). */
+function kernelRefusal(change: any): string | null {
+  const name = change?.pattern_name;
+  // create_pattern refuses the reserved namespace itself, with its own reason.
+  if (change?.type === "create_pattern") return null;
+  if (typeof name === "string" && isKernelPattern(name))
+    return `${change.type} changes user patterns only: "${name}" is a kernel pattern, whose structure and doctrine are defined by the system.`;
+  return null;
+}
+
 export function proposeChange(
   description: string,
   changeJson: string,
@@ -766,6 +779,9 @@ export function proposeChange(
   const change = JSON.parse(changeJson);
   const handler = CHANGE_TYPES[change.type];
   if (!handler) return errorJson(`Unknown change type: ${change.type}`);
+
+  const kernel = kernelRefusal(change);
+  if (kernel) return errorJson(kernel);
 
   const preview = structuredClone(getCurrentIndex());
 
@@ -814,6 +830,8 @@ export async function applyChange(
   const change = JSON.parse(pending.change_spec);
   const handler = CHANGE_TYPES[change.type];
   if (!handler) return errorJson(`Unknown change type: ${change.type}`);
+  const kernel = kernelRefusal(change);
+  if (kernel) return errorJson(kernel);
 
   // PITR bookmark BEFORE the change's first data effect, so reverting this
   // history row restores the state before the change (as bootSchema does). Taken

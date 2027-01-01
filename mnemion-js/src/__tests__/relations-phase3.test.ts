@@ -359,6 +359,7 @@ const SANCTIONED_DROPS: [string, string][] = [
   ["../../entities/Hive/schema.ts", `DROP TABLE IF EXISTS _passkeys_old`],                               // _passkeys rebuild (kernel)
   ["../../entities/Hive/schema.ts", `DROP TABLE _passkeys_old`],                                         // _passkeys rebuild (kernel)
   ["../../entities/Hive/schema.ts", `DROP TABLE IF EXISTS "_canvases"`],                                 // v16 Canvas retirement (kernel)
+  ["../../entities/Hive/schema.ts", `DROP TABLE _pending_consent`],                                      // short-lived consent requests, reshaped for human approval
   ["../../entities/Hive/schema.ts", `DROP TABLE IF EXISTS \${quoteIdent(obj.name)}`],                   // 30-day archived-pattern GC: whole table and its triggers
 ];
 

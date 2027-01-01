@@ -98,12 +98,19 @@ ok("invalid format rejected through MCP", badFmt.isError || /invalid|must be|enu
       fields: JSON.stringify([{ facet: "email", required: true, pattern: "^[^@]+@[^@]+$" }, { facet: "score", min: 0, max: 100 }]),
       completion: JSON.stringify({ require: "all", conditions: [{ metric: "count", op: ">=", value: 1 }] }),
     } };
-    // Defining a clipboard is consent-gated: the first call returns confirmation_required;
-    // calling again with identical args confirms (the human-in-the-loop round-trip).
+    // Defining a clipboard through MCP is consent-gated: the agent's call returns
+    // approval_required with a URL a person opens to approve it with a passkey,
+    // and calling again before that approval still doesn't create it.
     const first = await client.callTool({ name: "mutate", arguments: clipArgs });
-    if (/confirmation_required|confirm/i.test(txt(first)))
-      await client.callTool({ name: "mutate", arguments: clipArgs });
-    ok("clipboard creation is consent-gated then confirmable through MCP", /confirmation_required|confirm/i.test(txt(first)), txt(first));
+    const again = await client.callTool({ name: "mutate", arguments: clipArgs });
+    ok("clipboard creation through MCP waits for a person's approval", /approval_required/.test(txt(first)) && /\/approve\/[0-9a-f]{32}/.test(txt(first)) && /approval_required/.test(txt(again)), txt(again));
+    // The person's own plane (the web app's /api, here as dev auto-approve) creates it.
+    const res = await fetch(`${origin}/api/mutate/_clipboards`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ operation: "create", data: clipArgs.data }),
+    });
+    ok("clipboard created through the person's own plane", res.ok && !/"error":\s*true/.test(await res.text()), String(res.status));
   }
 
   const badSub = await client.callTool({ name: "mutate", arguments: { pattern: "smoke_leads", operation: "create", data: { email: "nope", score: 999 } } });

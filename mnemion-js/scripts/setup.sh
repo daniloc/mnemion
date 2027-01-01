@@ -79,7 +79,7 @@ if [ -z "$WORKER_URL" ]; then
   echo ""
   echo "Could not detect worker URL from deploy output."
   echo "Your master secret has been set. Construct your setup URL manually:"
-  echo "  https://<your-worker>.workers.dev/setup?token=$SECRET"
+  echo "  https://<your-worker>.workers.dev/setup#token=$SECRET"
   echo "  Also set WORKER_HOST to your host so capability URLs are pinned:"
   echo "    npx wrangler deploy --var WORKER_HOST:<your-host>   (or set it in wrangler.toml)"
 else
@@ -98,7 +98,7 @@ else
     npx wrangler deploy >/dev/null 2>&1 && echo "  Done." || echo "  (redeploy skipped/failed — run 'npm run deploy' to apply)"
   fi
 
-  SETUP_URL="${WORKER_URL}/setup?token=${SECRET}"
+  SETUP_URL="${WORKER_URL}/setup#token=${SECRET}"
   echo ""
   echo "========================================="
   echo "  Register your passkey:"
@@ -117,5 +117,5 @@ else
 fi
 
 echo ""
-echo "This URL contains your master secret. Use it once to register, then discard."
+echo "This URL carries your master secret after the \"#\", which browsers never send to the server, so it stays out of request logs. Use it once to register, then discard it."
 echo "To reset: run this script again to generate a new secret and re-register."

@@ -117,9 +117,9 @@ Scopes:
 - read:output:{path} — read a specific output
 - upload — write via POST /upload/{token} (constraints: {target_pattern, target_id, target_facet, mode})
 - marketplace — private marketplace git access (constraints: {plugins: [...]})
-- register — one-time passkey-registration link for inviting a member (constraints: {member}; forced single-use). The holder of the /setup?token=... URL registers a passkey for that member.
+- register — one-time passkey-registration link for inviting a member (constraints: {member}; forced single-use). Minted inert: a person approves it at /invite/{token}, then the invitee opens /setup#token=... and registers a passkey for that member. Refused for a member who already has a working passkey.
 
-Set "member" to attribute a token to a specific member of the hive (the person who holds it); leave it unset for owner/headless tokens.`,
+A token speaks for the member who mints it: a member's tokens are always attributed to them. Only the owner may set "member" to someone else, or leave it unset (a member-less token acts as the owner).`,
     doctrine: "Create tokens only when the human requests external access. Use the narrowest scope possible. Never create wildcard tokens without explicit instruction.",
     ddl: `CREATE TABLE IF NOT EXISTS "_access_tokens" (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -153,7 +153,7 @@ Set "member" to attribute a token to a specific member of the hive (the person w
     name: "_members",
     description: `The roster of people who share this hive. Each member is a distinct person who authenticates as themselves (their own passkey or access tokens) but reads and writes the same shared store. "label" is the stable, immutable handle everything else references (passkeys, tokens, attribution); "display_name" is the human name shown in the UI. The "owner" member is the hive's founder.
 
-Adding a member is a two-step invite: (1) create the member here with label + display_name (the inviting agent names them), then (2) mint a single-use "register"-scoped access token with constraints {"member": "<label>"} and give the invitee its /setup?token=... URL, where they register their own passkey. Suspend a member (status: suspended) or archive them to revoke access; also archive their tokens and they can no longer authenticate.`,
+Adding a member is a two-step invite: (1) create the member here with label + display_name (the inviting agent names them), then (2) mint a single-use "register"-scoped access token with constraints {"member": "<label>"} ; a person approves it at /invite/{token}, then the invitee opens /setup#token=... and registers their own passkey. Suspend a member (status: suspended) or archive them to revoke access: every credential they hold (passkey, tokens, browser sessions, connected agents, open sockets) stops working at once. Setting them active again does not revive any of it; they need a new invite. That is also how a lost passkey is reset.`,
     doctrine: "Only add a member when the human explicitly chooses to share this hive with that person — it grants them full read/write access to everything. Set both label and display_name at invite time. label is immutable; correct a typo'd display_name with update, but a wrong label means re-inviting.",
     ddl: `CREATE TABLE IF NOT EXISTS "_members" (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -161,6 +161,7 @@ Adding a member is a two-step invite: (1) create the member here with label + di
       "display_name" TEXT,
       "role" TEXT NOT NULL DEFAULT 'member',
       "status" TEXT NOT NULL DEFAULT 'active',
+      "active_since" TEXT DEFAULT (datetime('now')),
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       archived_at TEXT,
@@ -174,6 +175,7 @@ Adding a member is a two-step invite: (1) create the member here with label + di
       { name: "display_name", type: "text", required: false },
       { name: "role", type: "select", required: false, options: ["owner", "member"] },
       { name: "status", type: "select", required: false, options: ["active", "suspended"] },
+      { name: "active_since", type: "datetime", required: false },
     ],
   },
   {
@@ -222,14 +224,14 @@ Adding a member is a two-step invite: (1) create the member here with label + di
   },
   {
     name: "_outputs",
-    description: "HTTP egress endpoints. Each entry serves content at GET /o/{path}. Public by default.",
+    description: "HTTP egress endpoints. Each entry serves content at GET /o/{path}. Private by default (served to nobody); making one public or unlisted, or editing one that is, needs a person to approve it.",
     doctrine: "Create outputs when the human wants to publish content at a stable URL. Set mime_type to match the content. Archive when the endpoint is no longer needed.",
     ddl: `CREATE TABLE IF NOT EXISTS "_outputs" (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       "path" TEXT NOT NULL,
       "content" TEXT NOT NULL,
       "mime_type" TEXT NOT NULL DEFAULT 'text/plain',
-      "visibility" TEXT NOT NULL DEFAULT 'public',
+      "visibility" TEXT NOT NULL DEFAULT 'private',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       archived_at TEXT,
@@ -882,11 +884,27 @@ export function initializeSchema(db: any, env?: { MNEMION_SECRET?: string; DEV_S
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`);
 
-  // Armed consent round-trips. Durable (not SessionDO memory) because
-  // sessionless MCP clients land every tool call on a fresh session — an
-  // in-memory set can never complete the confirm-by-reissuing handshake.
+  // Consent requests awaiting a person's approval. An agent's first call to a
+  // consent-gated action opens one (keyed by the exact call); a person approves
+  // it at /approve/{id} with a passkey or the master secret, which is the only
+  // way approved_at is ever set; the agent's repeated call then spends it.
+  // Durable (not SessionDO memory) because sessionless MCP clients land every
+  // tool call on a fresh session. Rows are short-lived, so a table from before
+  // approvals (key + expires_at only) is simply replaced.
+  try {
+    const pcCols = db.exec(`PRAGMA table_info("_pending_consent")`).toArray() as any[];
+    if (pcCols.length && !pcCols.some((c: any) => c.name === "approval_id")) db.exec(`DROP TABLE _pending_consent`);
+  } catch {}
   db.exec(`CREATE TABLE IF NOT EXISTS _pending_consent (
     key TEXT PRIMARY KEY,
+    approval_id TEXT NOT NULL UNIQUE,
+    actor TEXT NOT NULL,
+    pattern TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    message TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    approved_at TEXT,
+    approved_by TEXT,
     expires_at TEXT NOT NULL
   )`);
 
@@ -1094,6 +1112,17 @@ export function initializeSchema(db: any, env?: { MNEMION_SECRET?: string; DEV_S
       if (pkCols.length && !pkCols.some((c: any) => c.name === "member")) {
         db.exec(`ALTER TABLE _passkeys ADD COLUMN "member" TEXT`);
       }
+    }
+  } catch {}
+
+  // _members gains active_since: when the member last became active. Every
+  // credential (passkey, token, cookie, OAuth grant, socket) issued before it is
+  // dead — see credentialLive in shared/Auth/credentials.ts. NULL on rows that
+  // predate the column means "since forever", so existing sessions survive.
+  try {
+    const mCols = db.exec(`PRAGMA table_info("_members")`).toArray() as any[];
+    if (mCols.length && !mCols.some((c: any) => c.name === "active_since")) {
+      db.exec(`ALTER TABLE "_members" ADD COLUMN "active_since" TEXT`);
     }
   } catch {}
 

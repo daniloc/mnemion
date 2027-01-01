@@ -9,7 +9,7 @@ import type { FeatureRoute } from "../entities/features/feature";
 import { logError } from "../shared/core/log";
 
 // Auth
-import { authorize, authVerify, setupPage, setupBegin, setupComplete, passkeyBegin, passkeyComplete, loginPage, loginBegin, loginComplete, loginVerify, revokeSessions, invitePage, inviteBegin, inviteComplete } from "../shared/Routing/routes/auth";
+import { authorize, authVerify, setupPage, setupBegin, setupComplete, passkeyBegin, passkeyComplete, loginPage, loginBegin, loginComplete, loginVerify, revokeSessions, invitePage, inviteBegin, inviteComplete, approvalPageRoute, approvalBegin, approvalComplete, webauthnScript } from "../shared/Routing/routes/auth";
 // I/O
 import { serveSharedEntry, serveOutput, servePublication, receiveInput, upload, exportPattern } from "../shared/Routing/routes/io";
 // Marketplace
@@ -46,6 +46,12 @@ const CORE_ROUTES: Route[] = [
   { method: Method.GET,  pattern: "/invite/:token",          auth: Auth.CONFIGURED, where: { token: HEX_TOKEN_RE }, handler: invitePage },
   { method: Method.POST, pattern: "/invite/:token/begin",    auth: Auth.CONFIGURED, where: { token: HEX_TOKEN_RE }, handler: inviteBegin },
   { method: Method.POST, pattern: "/invite/:token/complete", auth: Auth.CONFIGURED, where: { token: HEX_TOKEN_RE }, handler: inviteComplete },
+
+  // Approval of an action an agent asked for (human passkey gate on every consent-gated write)
+  { method: Method.GET,  pattern: "/approve/:id",            auth: Auth.CONFIGURED, where: { id: /^[0-9a-f]{32}$/ }, handler: approvalPageRoute },
+  { method: Method.POST, pattern: "/approve/:id/begin",      auth: Auth.CONFIGURED, where: { id: /^[0-9a-f]{32}$/ }, handler: approvalBegin },
+  { method: Method.POST, pattern: "/approve/:id/complete",   auth: Auth.CONFIGURED, where: { id: /^[0-9a-f]{32}$/ }, handler: approvalComplete },
+  { method: Method.GET,  pattern: "/auth/webauthn.js",       handler: webauthnScript },
 
   // Session login (for browser pages)
   { method: Method.GET,  pattern: "/login",                auth: Auth.CONFIGURED, handler: loginPage },
@@ -144,11 +150,24 @@ const dispatch = createRouter(routes);
 const BACKEND_PREFIXES = [
   "/api", "/mcp", "/o/", "/p/", "/i/", "/upload/", "/export/", "/ws",
   "/token", "/register", "/authorize", "/auth/", "/setup", "/login",
-  "/sessions/", "/invite/", "/marketplace", "/dev/", "/.well-known",
+  "/sessions/", "/invite/", "/approve/", "/marketplace", "/dev/", "/.well-known",
   ...FEATURE_ROUTES.flatMap((r) => (r.backendPrefix ? [r.backendPrefix] : [])),
 ];
 function isAppRoute(path: string): boolean {
   return !BACKEND_PREFIXES.some((p) => path === p || path.startsWith(p));
+}
+
+// Nothing this worker serves may be framed by another site, except served
+// egress (outputs, publications, documents, shared entries), which is sandboxed
+// and inert by its own Content-Security-Policy and may be embedded. Every
+// response leaves through handle(), so this is the one place framing is decided:
+// a response with no CSP of its own gets frame-ancestors 'none'.
+function denyFraming(res: Response): Response {
+  if (res.status === 101 || res.headers.has("Content-Security-Policy")) return res;
+  const out = new Response(res.body, res);
+  out.headers.set("Content-Security-Policy", "frame-ancestors 'none'");
+  out.headers.set("X-Frame-Options", "DENY");
+  return out;
 }
 
 async function handle(request: Request, env: Env): Promise<Response> {
@@ -159,9 +178,9 @@ async function handle(request: Request, env: Env): Promise<Response> {
   try {
     const res = await dispatch(request, env);
     if (res.status === 404 && request.method === "GET" && env.ASSETS && isAppRoute(new URL(request.url).pathname)) {
-      return env.ASSETS.fetch(new Request(new URL("/index.html", request.url), { headers: request.headers }));
+      return denyFraming(await env.ASSETS.fetch(new Request(new URL("/index.html", request.url), { headers: request.headers })));
     }
-    return res;
+    return denyFraming(res);
   } catch (err) {
     logError("request.unhandled", err, { method: request.method, path: new URL(request.url).pathname });
     return new Response("Internal Server Error", { status: 500 });
@@ -170,14 +189,35 @@ async function handle(request: Request, env: Env): Promise<Response> {
 
 // === Export ===
 
+// Every /mcp request re-checks that the credential behind it still works: the
+// grant's member must still be active and the grant issued since they last
+// became active (credentialLive). So suspending a member ends their connected
+// agents on the next call, not when a refresh token runs out.
+const mcpHandler = SessionDO.serve("/mcp");
+export const liveMcpHandler = {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const props = ((ctx as any).props ?? {}) as { hiveId?: string; actor?: string; issuedAt?: number };
+    const hive = env.MNEMION_HIVE.get(env.MNEMION_HIVE.idFromName(HIVE_ID)) as DurableObjectStub<HiveDO>;
+    if (props.hiveId !== HIVE_ID || !(await hive.credentialLive(props.actor || "owner", Number(props.issuedAt) || 0))) {
+      return Response.json(
+        { error: "invalid_token", error_description: "This sign-in no longer works. Sign in again." },
+        { status: 401, headers: { "WWW-Authenticate": `Bearer error="invalid_token"` } },
+      );
+    }
+    return (mcpHandler as any).fetch(request, env, ctx);
+  },
+};
+
 export default new OAuthProvider({
   apiRoute: "/mcp",
-  apiHandler: SessionDO.serve("/mcp"),
+  apiHandler: liveMcpHandler as any,
   defaultHandler: { fetch: (request: Request, env: Env) => handle(request, env) },
   authorizeEndpoint: "/authorize",
   tokenEndpoint: "/token",
   clientRegistrationEndpoint: "/register",
-  scopesSupported: ["read", "write"],
+  // No scopes are advertised: every grant is full read and write access for the
+  // member who signs in, and the sign-in page says so. Advertising read/write
+  // would promise a read-only grant that nothing enforces.
   // Client ID Metadata Documents: a client may use an https URL as its client_id
   // instead of registering (DCR stays on for older clients). The provider fetches
   // and validates the document; needs the global_fetch_strictly_public flag.
@@ -195,6 +235,7 @@ export default new OAuthProvider({
     const actor = await store.resolveTokenActor(token, "*");
     if (!actor) return null;
 
-    return { props: { hiveId: HIVE_ID, actor, userId: actor } };
+    // Resolved afresh on every request, so it is live by construction.
+    return { props: { hiveId: HIVE_ID, actor, userId: actor, issuedAt: Math.floor(Date.now() / 1000) } };
   },
 });

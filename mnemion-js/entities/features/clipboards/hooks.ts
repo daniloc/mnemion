@@ -14,7 +14,7 @@
 // closes no kernel.ts → features → hooks cycle.
 
 import type { KernelContext, WriteHook, HookResult } from "../../Hive/kernel";
-import { CONSTRAINT_KEYS, COMPARISON_OP_KEYS, FIELD_SPEC_RESERVED } from "../../Hive/constraints";
+import { CONSTRAINT_KEYS, COMPARISON_OP_KEYS, FIELD_SPEC_RESERVED, regexShapeError } from "../../Hive/constraints";
 import { COMPLETION_METRICS, COMPLETION_METRIC_KEYS } from "../../Hive/completion";
 
 type Err = { error: true; message: string };
@@ -92,6 +92,9 @@ function validateDefinition(data: Record<string, unknown>, operation: string, ct
         } catch {
           return err(`pattern for facet "${spec.facet}" is not a valid regular expression`);
         }
+        const shape = regexShapeError(String(spec.pattern));
+        if (shape)
+          return err(`pattern for facet "${spec.facet}" can't be used: ${shape}. Keep constraint patterns flat, e.g. ^[A-Z]{2}-\\d{4}$.`);
         if (ftype !== "text" && ftype !== "select")
           return err(`pattern only applies to a text facet, but "${spec.facet}" is ${ftype}`);
       }

@@ -32,7 +32,7 @@ const EXPECTED: Record<string, WriteClass> = {
   _documents: WriteClass.Consent,
   _access_tokens: WriteClass.Consent,
   // Open — agent-writable, no consent
-  _outputs: WriteClass.Open,
+  _outputs: WriteClass.Consent, // publishing an output is exposure, gated like every other public surface
   _inputs: WriteClass.Open,
   _links: WriteClass.Open,
   _charter: WriteClass.Open,

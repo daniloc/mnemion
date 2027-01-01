@@ -6,6 +6,7 @@ describe("upload capability receipts", () => {
     const response = await upload({
       request: new Request("https://test.local/upload/token", { method: "POST", body: "ok" }),
       params: { token: "token" },
+      env: {},
       hive: {
         consumeUpload: async () => JSON.stringify({
           uploaded: true, bytes: 2,
@@ -30,6 +31,7 @@ describe("upload capability receipts", () => {
       params: { token: "token" },
       env: { DOCUMENTS: { put: async () => undefined } },
       hive: {
+        documentUploadOpen: async () => true,
         consumeDocumentUpload: async () => JSON.stringify({
           uploaded: true, id: 5, bytes: 3, content_type: "application/octet-stream",
           entry: { title: "private", r2_key: "documents/internal" },

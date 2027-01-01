@@ -15,7 +15,7 @@
 import { uri } from "../../shared/core/constants";
 import { quoteIdent } from "../../shared/core/sql";
 import { logWarn } from "../../shared/core/log";
-import { isKernelPattern, primeIncluded, seal } from "./policy";
+import { isKernelPattern, primeIncluded, seal, withoutRedacted } from "./policy";
 import { linksOf, supersededBy, derivedLinksOf, relationsWith } from "./relations";
 
 // === Types ===
@@ -327,7 +327,7 @@ export async function prime(
         `SELECT * FROM ${quoteIdent(pattern)} WHERE id = ? AND archived_at IS NULL`, entryId
       ).toArray();
       if (rows.length === 0) continue;
-      entry = rows[0] as Record<string, unknown>;
+      entry = withoutRedacted(pattern, rows[0] as Record<string, unknown>);
     } catch { continue; }
 
     const result: PrimeResult = {

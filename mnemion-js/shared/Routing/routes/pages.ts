@@ -1,3 +1,4 @@
+import { LIVE_SOCKET_PRINCIPAL_HEADER } from "../../core/constants";
 import type { RouteHandler } from "../router";
 import { TOOLS } from "../../../entities/Session/tools";
 
@@ -137,12 +138,17 @@ export const liveSocket: RouteHandler = async (ctx) => {
   // events about the owner's private hive. Require the Origin to match this host.
   const origin = ctx.request.headers.get("Origin");
   if (origin) {
-    let originHost: string | null = null;
-    try { originHost = new URL(origin).host; } catch { /* malformed → reject */ }
-    if (originHost !== ctx.url.host) {
+    let originOrigin: string | null = null;
+    try { originOrigin = new URL(origin).origin; } catch { /* malformed → reject */ }
+    if (originOrigin !== ctx.url.origin) {
       return new Response("Forbidden", { status: 403 });
     }
   }
-  // WebSocket upgrades must go through fetch(), not RPC
-  return ctx.hive.fetch(ctx.request);
+  // WebSocket upgrades must go through fetch(), not RPC. The socket carries who
+  // opened it and when their credential was issued, so the hive can close it
+  // the moment that credential stops working (credentialLive). Any client-sent
+  // copy of the header is replaced, never trusted.
+  const headers = new Headers(ctx.request.headers);
+  headers.set(LIVE_SOCKET_PRINCIPAL_HEADER, JSON.stringify({ actor: ctx.actor, issuedAt: ctx.issuedAt }));
+  return ctx.hive.fetch(new Request(ctx.request.url, { method: "GET", headers }));
 };
