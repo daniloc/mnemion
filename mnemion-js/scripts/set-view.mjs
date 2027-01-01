@@ -20,7 +20,7 @@ const view = views.entries[0];
 if (!view) { console.error(`no view for ${pattern}`); process.exit(1); }
 const viewType = viewTypeArg || view.view_type;
 
-const token = (await (await fetch(`${origin}/api/mutate/_access_tokens`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "create", data: { scope: "*", label: "set-view" } }) })).json()).entry.token;
+const token = (await (await fetch(`${origin}/api/mutate/_access_tokens`, { method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify({ operation: "create", data: { scope: "*", label: "set-view" } }) })).json()).entry.token;
 const transport = new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } });
 const client = new Client({ name: "set-view", version: "1.0.0" });
 await client.connect(transport);

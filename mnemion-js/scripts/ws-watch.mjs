@@ -11,7 +11,7 @@ const origin = process.env.ORIGIN || "http://localhost:4281";
 
 async function mint() {
   const r = await fetch(`${origin}/api/mutate/_access_tokens`, {
-    method: "POST", headers: { "content-type": "application/json" },
+    method: "POST", headers: { "content-type": "application/json", origin },
     body: JSON.stringify({ operation: "create", data: { scope: "*", label: "ws-watch" } }),
   });
   return (await r.json()).entry.token;

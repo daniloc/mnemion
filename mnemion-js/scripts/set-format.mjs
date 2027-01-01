@@ -14,7 +14,7 @@ const msgs = [];
 ws.addEventListener("message", (e) => { try { msgs.push(JSON.parse(e.data)); } catch { /* */ } });
 await new Promise((res, rej) => { ws.addEventListener("open", res); ws.addEventListener("error", rej); });
 
-const token = (await (await fetch(`${origin}/api/mutate/_access_tokens`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "create", data: { scope: "*", label: "set-format" } }) })).json()).entry.token;
+const token = (await (await fetch(`${origin}/api/mutate/_access_tokens`, { method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify({ operation: "create", data: { scope: "*", label: "set-format" } }) })).json()).entry.token;
 const transport = new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } });
 const client = new Client({ name: "set-format", version: "1.0.0" });
 await client.connect(transport);

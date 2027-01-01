@@ -20,7 +20,7 @@ const origin = url.origin;
 async function mintToken() {
   if (process.env.MCP_TOKEN) return process.env.MCP_TOKEN.trim();
   const res = await fetch(`${origin}/api/mutate/_access_tokens`, {
-    method: "POST", headers: { "content-type": "application/json" },
+    method: "POST", headers: { "content-type": "application/json", origin },
     body: JSON.stringify({ operation: "create", data: { scope: "*", label: "mcp-smoke" } }),
   });
   const j = await res.json();
